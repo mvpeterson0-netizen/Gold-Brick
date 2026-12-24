@@ -160,14 +160,12 @@ function homeScreen() {
   const enter = go('game', 'Enter game');
   enter.className = 'primary';
   return [
-    header('GOLD BRICK', go('help', 'Rules')),
+    header('GOLD BRICK', go('help', 'Rules'), go('settings', 'Settings')),
     h('div', { class: 'card' },
       h('b', {}, `Active game · Round ${game.round}`),
       h('p', { class: 'note left' }, `${mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
       h('div', { class: 'clock' }, timeLeft()),
       enter),
-    alertsButton(),
-    message && h('p', { class: 'error', role: 'alert' }, message),
     h('button', { type: 'button', onclick: openPast }, 'Past games'),
     go('records', 'Group results'),
     go('leagues', 'Leagues'),
@@ -230,10 +228,20 @@ async function syncAlerts() {
     }
   } catch { /* the button stays up so they can retry */ }
   alertsSaved = alertsSaved === true;
-  if (screen === 'home' || (screen === 'game' && document.activeElement?.id !== 'guess')) render();
+  if (screen === 'settings') render();
 }
 
-const alertsButton = () => alertsSaved === false && h('button', { type: 'button', onclick: enableAlerts }, 'Turn on “your turn” alerts');
+function settingsScreen() {
+  return [
+    header('SETTINGS', go('home', 'Home')),
+    h('div', { class: 'card row' },
+      h('span', {}, '“Your turn” alerts'),
+      alertsSaved === false
+        ? h('button', { type: 'button', onclick: enableAlerts }, 'Turn on')
+        : h('span', { class: 'note' }, alertsSaved ? 'On for this phone' : 'Checking…')),
+    message && h('p', { class: 'error', role: 'alert' }, message),
+  ];
+}
 
 async function enableAlerts() {
   try {
@@ -255,7 +263,6 @@ function gameScreen() {
     header('GOLD BRICK', go('home', 'Home'), go('help', 'Rules')),
     h('div', { class: 'seats' }, game.players.map((p) => h('div', { class: ['seat', p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
       h('div', { class: 'dot' }, p.name.slice(0, 1).toUpperCase()), p.id === game.me ? 'You' : p.name))),
-    alertsButton(),
     h('div', { class: 'wall' },
       lastEvent() && h('p', { class: 'note' }, lastEvent()),
       h('p', { class: 'note' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
@@ -335,7 +342,7 @@ function helpScreen() {
 function render() {
   if (!game) return;
   if (screen === 'home' && !seenHelp) screen = 'help';
-  const screens = { home: homeScreen, past: pastScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
+  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
 }
 
