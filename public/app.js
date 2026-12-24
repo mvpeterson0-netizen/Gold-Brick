@@ -1,0 +1,247 @@
+const app = document.getElementById('app');
+const YEAR = new Date().getFullYear();
+
+const store = {
+  get: () => { try { return localStorage.getItem('gb-code'); } catch { return null; } },
+  set: (v) => { try { v ? localStorage.setItem('gb-code', v) : localStorage.removeItem('gb-code'); } catch { /* private mode */ } },
+};
+
+let code = store.get();
+let game = null;
+let screen = 'game';
+let message = '';
+let draft = '';
+let busy = false;
+let skew = 0; // server clock minus phone clock
+
+const invite = location.hash.match(/^#join=([A-Za-z0-9]+)$/);
+if (invite) { code = invite[1].toUpperCase(); store.set(code); history.replaceState(null, '', location.pathname); }
+
+// Build elements with text only, so nobody's name can be run as code.
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (value !== false && value != null) el.setAttribute(key, value === true ? '' : value);
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== false && c !== undefined));
+  return el;
+}
+
+async function call(path, body) {
+  const reply = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', ...(code ? { Authorization: `Bearer ${code}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await reply.json().catch(() => ({ error: 'No answer from the server.' }));
+  if (!reply.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: reply.status });
+  return data;
+}
+
+function accept(data) { game = data; skew = data.now - Date.now(); }
+
+async function refresh() {
+  if (!code) return start();
+  try {
+    accept(await call('/api/state'));
+    // Don't redraw over someone who is typing or ticking boxes.
+    if (screen !== 'leagues' && document.activeElement?.id !== 'guess') render();
+    else updateClock();
+  } catch (error) {
+    if (error.status === 401 || error.status === 404) { code = null; store.set(null); game = null; message = error.message; return start(); }
+    if (!game) { app.replaceChildren(h('p', { class: 'note' }, "Can't reach the game. Retrying…")); }
+  }
+}
+
+async function act(path, body) {
+  if (busy) return false;
+  busy = true; message = ''; render();
+  let ok = false;
+  try { accept(await call(path, body)); ok = true; } catch (error) { message = error.message; }
+  busy = false;
+  if (!ok) { try { accept(await call('/api/state')); } catch { /* keep what we have */ } }
+  render();
+  return ok;
+}
+
+async function start() {
+  let ready = true;
+  try { ready = (await call('/api/status')).ready; } catch { /* show the join screen */ }
+  ready ? joinScreen() : setupScreen();
+}
+
+function joinScreen() {
+  const input = h('input', { type: 'text', id: 'code', autocomplete: 'off', autocapitalize: 'characters', maxlength: '10' });
+  app.replaceChildren(
+    h('h1', {}, 'GOLD BRICK'),
+    h('p', { class: 'note left' }, 'iPhone: tap Share, then “Add to Home Screen”, and open Gold Brick from that icon before entering your code. That is what allows turn alerts.'),
+    h('form', { class: 'card', onsubmit: async (e) => {
+      e.preventDefault();
+      code = input.value.trim().toUpperCase(); store.set(code); message = '';
+      await refresh();
+    } }, h('label', {}, 'Your player code', input), h('button', { class: 'primary' }, 'Join the game')),
+    message ? h('p', { class: 'error' }, message) : '',
+  );
+}
+
+function setupScreen() {
+  const inputs = ['Your name (game owner)', 'Player 2', 'Player 3', 'Player 4']
+    .map((label) => ({ label, el: h('input', { type: 'text', maxlength: '20', required: true }) }));
+  app.replaceChildren(
+    h('h1', {}, 'GOLD BRICK'),
+    h('p', { class: 'note left' }, 'New game. Enter the four players in turn order.'),
+    h('form', { class: 'card', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const made = await call('/api/setup', { names: inputs.map((i) => i.el.value) });
+        code = made.code; store.set(code); screen = 'owner'; message = ''; await refresh();
+      } catch (error) { message = error.message; setupScreen(); }
+    } }, inputs.map((i) => h('label', {}, i.label, i.el)), h('button', { class: 'primary' }, 'Create game')),
+    message ? h('p', { class: 'error' }, message) : '',
+  );
+}
+
+const nameOf = (id) => (id === game.me ? 'You' : game.players[id - 1].name);
+
+function timeLeft() {
+  if (game.deadline === null) return 'No clock until the first name';
+  const ms = Math.max(0, game.deadline - (Date.now() + skew));
+  return `${Math.floor(ms / 3600000)}h ${Math.floor((ms % 3600000) / 60000)}m left to play`;
+}
+function updateClock() { const el = document.querySelector('.clock'); if (el && game) el.textContent = timeLeft(); }
+
+function seasons(b) {
+  if (!b.y1) return b.league;
+  const end = !b.y2 ? '' : b.y2 >= YEAR ? 'present' : String(b.y2);
+  return `${b.league} · ${b.y1}${end === String(b.y1) ? '' : '–' + end}`;
+}
+
+function brickView(brick, latest) {
+  const space = brick.name.indexOf(' ');
+  const first = brick.name.slice(0, space + 1);
+  const rest = brick.name.slice(space + 1);
+  return h('div', { class: latest ? 'brick latest' : 'brick' },
+    h('div', {},
+      h('strong', {}, first, h('mark', {}, rest.slice(0, 1)), rest.slice(1)),
+      h('small', {}, seasons(brick)),
+      brick.more ? h('small', { class: 'also' }, `Same name: ${brick.also.map(seasons).join(', ')}${brick.more > brick.also.length ? '…' : ''}`) : null),
+    h('small', {}, nameOf(brick.by)));
+}
+
+function lastEvent() {
+  const e = game.last;
+  if (!e || e.type === 'brick') return null;
+  const who = nameOf(e.by);
+  if (e.type === 'gaveUp') return `${who} gave up and is out this round.`;
+  if (e.type === 'timedOut') return `${who} ran out of time and is out this round.`;
+  return `${who} won the last round with a wall of ${e.bricks}.`;
+}
+
+const header = (title, ...buttons) => h('header', {}, h('h1', {}, title), h('div', {}, buttons));
+const go = (to, label) => h('button', { type: 'button', onclick: () => { screen = to; message = ''; render(); } }, label);
+
+function turnCard() {
+  const mine = game.turn === game.me;
+  const need = game.letter;
+  const input = h('input', { type: 'text', id: 'guess', placeholder: 'First and last name', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'send', oninput: (e) => { draft = e.target.value; } });
+  input.value = draft;
+  return h('div', { class: 'card' },
+    h('div', { class: 'prompt' },
+      h('div', { class: 'letter big' }, need || '★'),
+      h('div', {},
+        h('b', {}, mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`),
+        h('div', { class: 'clock' }, timeLeft()),
+        h('p', { class: 'note left' }, need ? `First name starts with ${need}` : 'Any player to start the wall'))),
+    mine && h('form', { class: 'card', style: 'padding:0', onsubmit: async (e) => {
+      e.preventDefault();
+      input.blur();
+      if (await act('/api/guess', { name: draft })) { draft = ''; render(); }
+    } },
+      h('label', {}, 'Player name', input),
+      h('button', { class: 'primary', disabled: busy }, busy ? 'Checking…' : 'Lay the brick')),
+    mine && h('button', { type: 'button', class: 'danger', disabled: busy, onclick: () => {
+      if (confirm('Give up? You are out until the next round.')) act('/api/giveup', { round: game.round });
+    } }, 'Give up'),
+    message && h('p', { class: 'error', role: 'alert' }, message),
+    h('p', { class: 'note' }, `${game.leagues.join(', ')} only. No suggestions or hints.`));
+}
+
+async function enableAlerts() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('On iPhone, add Gold Brick to your Home Screen first, then try again from the icon.');
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked in your phone settings.');
+    const registration = await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(game.pushKey.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await call('/api/push', { endpoint: sub.endpoint });
+    message = '';
+    alert("Turn alerts are on for this phone.");
+  } catch (error) { message = error.message; }
+  render();
+}
+
+function gameScreen() {
+  const latest = game.wall.length - 1;
+  const alertsOff = !('Notification' in window) || Notification.permission !== 'granted';
+  return [
+    header('GOLD BRICK', go('leagues', 'Leagues'), go('records', 'Records')),
+    h('div', { class: 'seats' }, game.players.map((p) => h('div', { class: ['seat', p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
+      h('div', { class: 'dot' }, p.name.slice(0, 1).toUpperCase()), p.id === game.me ? 'You' : p.name))),
+    alertsOff && h('button', { type: 'button', onclick: enableAlerts }, 'Turn on “your turn” alerts'),
+    h('div', { class: 'wall' },
+      lastEvent() && h('p', { class: 'note' }, lastEvent()),
+      h('p', { class: 'note' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
+      h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b, i) => brickView(b, i === latest)))),
+    turnCard(),
+  ];
+}
+
+function recordsScreen() {
+  return [
+    header('ALL TIME', go('game', 'Back to game')),
+    ...[...game.players].sort((a, b) => b.wins - a.wins || b.bricks - a.bricks).map((p) => h('div', { class: 'card' },
+      h('b', {}, p.id === game.me ? `${p.name} (you)` : p.name),
+      h('div', { class: 'stats' }, [[p.wins, 'Wins'], [p.bricks, 'Bricks'], [p.gaveUp, 'Gave up'], [p.timedOut, 'Timed out']]
+        .map(([n, label]) => h('div', {}, h('b', {}, String(n)), h('span', {}, label)))))),
+    h('div', { class: 'card row' }, h('span', {}, 'Longest wall ever'), h('b', {}, `${game.longest} bricks`)),
+    game.owner && go('owner', 'Player codes'),
+  ];
+}
+
+function leaguesScreen() {
+  const boxes = ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'].map((league) => ({ league, el: h('input', { type: 'checkbox', checked: game.leagues.includes(league), disabled: !game.owner }) }));
+  return [
+    header('LEAGUES', go('game', 'Back to game')),
+    h('p', { class: 'note left' }, game.owner ? 'Names count only from the leagues turned on.' : 'Only the game owner can change this.'),
+    ...boxes.map((b) => h('label', { class: 'check' }, b.league, b.el)),
+    game.owner && h('button', { type: 'button', class: 'primary', onclick: async () => {
+      if (await act('/api/leagues', { leagues: boxes.filter((b) => b.el.checked).map((b) => b.league) })) { screen = 'game'; render(); }
+    } }, 'Save leagues'),
+    message && h('p', { class: 'error' }, message),
+  ];
+}
+
+function ownerScreen() {
+  return [
+    header('PLAYER CODES', go('game', 'Play')),
+    h('p', { class: 'note left' }, 'Text each friend their own code and this website. Save yours too: it gets you back in on a new phone.'),
+    ...(game.invites || []).map((i) => h('div', { class: 'card row' },
+      h('div', {}, h('b', {}, game.players[i.id - 1].name), h('div', { class: 'code' }, i.code)),
+      h('button', { type: 'button', onclick: async (e) => {
+        const text = `Gold Brick: open ${location.origin} and enter code ${i.code}. On iPhone, add it to your Home Screen first.`;
+        try { await navigator.share({ text }); } catch { await navigator.clipboard?.writeText(text); e.target.textContent = 'Copied'; }
+      } }, 'Share'))),
+  ];
+}
+
+function render() {
+  if (!game) return;
+  const screens = { game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen };
+  app.replaceChildren(...screens[screen]().filter(Boolean));
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden && code && game && !busy) refresh(); }, 15000);
+refresh();

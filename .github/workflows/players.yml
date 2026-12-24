@@ -1,0 +1,24 @@
+name: Refresh players
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 2' # Tuesdays
+concurrency: deploy
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: pip install nba_api
+      - run: python scripts/build_players.py
+      - run: ./scripts/connect-database.sh
+      - run: npx wrangler d1 execute gold-brick --remote --file players.sql --yes

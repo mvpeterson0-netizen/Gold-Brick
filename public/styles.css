@@ -1,0 +1,48 @@
+:root { --bg:#17130D; --card:#211C13; --brick:#3A3222; --line:#4A4234; --gold:#F2B705; --text:#F7F1E3; --soft:#C9BFAA; }
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; color-scheme: dark; }
+body { margin: 0; }
+main { max-width: 440px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; gap: 14px;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); }
+h1, .big { font-family: 'Arial Black', 'Archivo Black', system-ui, sans-serif; font-weight: 900; }
+h1 { margin: 0; font-size: 22px; color: var(--gold); white-space: nowrap; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+header div { display: flex; gap: 8px; }
+button, input { font: inherit; }
+button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--gold); font-weight: 700; padding: 0 14px; cursor: pointer; }
+button.primary { min-height: 52px; border: 0; background: var(--gold); color: var(--bg); font-weight: 900; text-transform: uppercase; }
+button.danger { border: 2px solid #8A4A3C; color: #FF9C85; }
+button:disabled { opacity: .55; }
+input[type=text] { width: 100%; height: 52px; border-radius: 10px; border: 2px solid var(--line); background: var(--bg); color: var(--text); font-size: 17px; padding: 0 14px; }
+label { font-size: 13px; font-weight: 600; color: var(--soft); display: flex; flex-direction: column; gap: 6px; }
+.seats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.seat { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; border-radius: 12px; background: var(--card); border: 2px solid var(--card); font-size: 12px; color: var(--soft); overflow: hidden; }
+.seat.turn { border-color: var(--gold); color: var(--text); font-weight: 700; }
+.seat.out { opacity: .4; text-decoration: line-through; }
+.dot { width: 34px; height: 34px; border-radius: 17px; background: var(--line); color: var(--text); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.seat.turn .dot { background: var(--gold); color: var(--bg); }
+.wall { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+.note { font-size: 13px; line-height: 1.45; color: var(--soft); text-align: center; margin: 0; }
+.note.left { text-align: left; }
+.brick { margin-right: 36px; background: var(--brick); border-radius: 6px; padding: 8px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.brick:nth-child(even) { margin: 0 0 0 36px; }
+.brick strong { font-size: 17px; display: block; }
+.brick small.also { display: block; }
+.brick small { font-size: 12px; color: var(--soft); }
+.brick mark { background: none; color: var(--gold); }
+.brick.latest { background: var(--gold); color: var(--bg); }
+.brick.latest small { color: var(--bg); }
+.brick.latest mark { color: var(--bg); text-decoration: underline; text-underline-offset: 4px; }
+.card { background: var(--card); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.prompt { display: flex; align-items: center; gap: 14px; }
+.letter { width: 68px; height: 68px; flex-shrink: 0; border-radius: 10px; background: var(--gold); color: var(--bg); font-size: 42px; display: flex; align-items: center; justify-content: center; }
+.prompt b { display: block; font-size: 19px; }
+.clock { color: var(--gold); font-weight: 700; font-size: 13px; }
+.error { color: #FF9C85; font-size: 14px; text-align: center; margin: 0; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.stats b { display: block; font-size: 22px; }
+.stats span { font-size: 11px; color: var(--soft); }
+.row { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 12px; }
+.check { flex-direction: row; justify-content: space-between; align-items: center; min-height: 58px; background: var(--card); border-radius: 14px; padding: 8px 16px; color: var(--text); font-size: 17px; }
+.check input { width: 26px; height: 26px; accent-color: var(--gold); }
+.code { font-family: ui-monospace, monospace; font-size: 18px; letter-spacing: 1px; }

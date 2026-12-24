@@ -1,0 +1,179 @@
+import { newGame, layBrick, knockOut, expire, letterNeeded, LEAGUES } from './game.js';
+import { splitName, findPlayer, lastInitials } from './names.js';
+import { newVapidKeys, sendPush } from './push.js';
+
+const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+const fail = (message, status = 400) => json({ error: message }, status);
+
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => ALPHABET[n % ALPHABET.length]).join('');
+
+async function load(db) {
+  const row = await db.prepare('SELECT state, version FROM game WHERE id = 1').first();
+  return row ? { game: JSON.parse(row.state), version: row.version } : null;
+}
+
+// Change the game only if nobody else changed it first; otherwise redo the change on the new copy.
+// `change` returns a string to refuse, or nothing to save.
+async function update(env, ctx, change) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const found = await load(env.DB);
+    if (!found) return { error: 'No game yet', status: 404 };
+    const { game, version } = found;
+    const turnBefore = `${game.round}:${game.turn}:${game.wall.length}`;
+    const roundBefore = { number: game.round, wall: [...game.wall] };
+    const refused = change(game);
+    if (refused) return { error: refused, status: 409, game };
+    const saved = await env.DB.prepare('UPDATE game SET state = ?, version = version + 1 WHERE id = 1 AND version = ?')
+      .bind(JSON.stringify(game), version).run();
+    if (!saved.meta.changes) continue;
+    if (game.round !== roundBefore.number) {
+      await env.DB.prepare('INSERT OR REPLACE INTO rounds (round, ended_at, winner, wall) VALUES (?, ?, ?, ?)')
+        .bind(roundBefore.number, Date.now(), game.last.by, JSON.stringify(roundBefore.wall)).run();
+    }
+    if (`${game.round}:${game.turn}:${game.wall.length}` !== turnBefore) ctx.waitUntil(notify(env, game.turn));
+    return { game };
+  }
+  return { error: 'The game was busy. Try again.', status: 503 };
+}
+
+async function vapid(db) {
+  const read = () => db.prepare("SELECT value FROM settings WHERE key = 'vapid'").first();
+  let row = await read();
+  if (!row) {
+    await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('vapid', ?)").bind(JSON.stringify(await newVapidKeys())).run();
+    row = await read();
+  }
+  return JSON.parse(row.value);
+}
+
+async function notify(env, playerId) {
+  const { results } = await env.DB.prepare('SELECT endpoint FROM pushes WHERE player_id = ?').bind(playerId).all();
+  if (!results.length) return;
+  const keys = await vapid(env.DB);
+  for (const { endpoint } of results) {
+    try {
+      const reply = await sendPush(endpoint, keys, env.PUSH_CONTACT || 'mailto:owner@example.com');
+      if (reply.status === 404 || reply.status === 410) await env.DB.prepare('DELETE FROM pushes WHERE endpoint = ?').bind(endpoint).run();
+      else if (!reply.ok) console.log('push refused', reply.status, await reply.text());
+    } catch (error) {
+      console.log('push failed', error.message);
+    }
+  }
+}
+
+// What one signed-in player is allowed to see.
+async function view(env, game, me) {
+  const owner = me === 1;
+  let invites;
+  if (owner) {
+    const { results } = await env.DB.prepare('SELECT player_id, code FROM seats ORDER BY player_id').all();
+    invites = results.map((r) => ({ id: r.player_id, code: r.code }));
+  }
+  return { ...game, me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
+}
+
+async function guess(env, ctx, me, typedText) {
+  const typed = splitName(typedText);
+  if (!typed) return fail('Type a first and last name.');
+  const found = await load(env.DB);
+  const { game } = found;
+  if (game.turn !== me) return fail("It's not your turn.", 409);
+  const need = letterNeeded(game);
+  const initial = need ? need.toLowerCase() : typed.first[0];
+  const lasts = lastInitials(typed.last[0]);
+  const marks = (list) => list.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT first, last, display, next, league, pid, y1, y2 FROM players
+     WHERE fi = ? AND li IN (${marks(lasts)}) AND league IN (${marks(game.leagues)})`,
+  ).bind(initial, ...lasts, ...game.leagues).all();
+  const answer = findPlayer(typed, results);
+  if (answer.problem) {
+    if (need && typed.first[0] !== initial) return fail(`The first name has to start with ${need}.`);
+    return fail("Couldn't match that. Check it and try again.");
+  }
+  const hit = answer.match;
+  const key = `${hit.first} ${hit.last}`;
+  const out = await update(env, ctx, (g) => {
+    if (expire(g, Date.now())) return 'Time ran out on that turn.';
+    if (g.turn !== me || letterNeeded(g) !== need) return 'The game moved on. Look again.';
+    if (g.wall.some((b) => b.key === key)) return `${hit.display} is already on the wall.`;
+    layBrick(g, me, { key, name: hit.display, next: hit.next, league: hit.league, y1: hit.y1, y2: hit.y2, also: answer.others.slice(0, 3).map(({ league, y1, y2 }) => ({ league, y1, y2 })), more: answer.others.length }, Date.now());
+  });
+  return out.error ? fail(out.error, out.status) : json(await view(env, out.game, me));
+}
+
+async function api(request, env, ctx, path) {
+  const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+
+  if (path === '/api/status') return json({ ready: !!(await load(env.DB)) });
+
+  if (path === '/api/setup' && request.method === 'POST') {
+    const names = (Array.isArray(body.names) ? body.names : []).map((n) => String(n).trim().slice(0, 20)).filter(Boolean);
+    if (names.length !== 4) return fail('Enter all four names.');
+    const made = await env.DB.prepare('INSERT OR IGNORE INTO game (id, state, version) VALUES (1, ?, 1)')
+      .bind(JSON.stringify(newGame(names))).run();
+    if (!made.meta.changes) return fail('This game is already set up. Ask the owner for your code.', 409);
+    const codes = names.map(newCode);
+    await env.DB.batch(codes.map((code, i) => env.DB.prepare('INSERT INTO seats (player_id, code) VALUES (?, ?)').bind(i + 1, code)));
+    return json({ code: codes[0] });
+  }
+
+  const code = (request.headers.get('Authorization') || '').replace(/^Bearer /, '').toUpperCase();
+  const seat = code && (await env.DB.prepare('SELECT player_id FROM seats WHERE code = ?').bind(code).first());
+  if (!seat) return fail('That code is not recognized.', 401);
+  const me = seat.player_id;
+
+  // Settle an expired clock before answering anything.
+  const found = await load(env.DB);
+  if (found.game.deadline !== null && Date.now() >= found.game.deadline) {
+    await update(env, ctx, (g) => (expire(g, Date.now()) ? undefined : 'nothing to do'));
+  }
+
+  if (path === '/api/state') return json(await view(env, (await load(env.DB)).game, me));
+  if (request.method !== 'POST') return fail('Not found', 404);
+  if (path === '/api/guess') return guess(env, ctx, me, body.name);
+
+  let change;
+  if (path === '/api/giveup') {
+    change = (g) => {
+      if (g.turn !== me || g.round !== body.round) return "It's not your turn.";
+      knockOut(g, 'gaveUp', Date.now());
+    };
+  } else if (path === '/api/leagues') {
+    if (me !== 1) return fail('Only the game owner can change leagues.', 403);
+    const leagues = LEAGUES.filter((l) => Array.isArray(body.leagues) && body.leagues.includes(l));
+    if (!leagues.length) return fail('Keep at least one league on.');
+    change = (g) => { g.leagues = leagues; };
+  } else if (path === '/api/push') {
+    let url;
+    try { url = new URL(body.endpoint); } catch { return fail('Bad subscription'); }
+    if (url.protocol !== 'https:') return fail('Bad subscription');
+    await env.DB.prepare('INSERT OR REPLACE INTO pushes (endpoint, player_id) VALUES (?, ?)').bind(url.href, me).run();
+    return json({ ok: true });
+  } else return fail('Not found', 404);
+
+  const out = await update(env, ctx, change);
+  return out.error ? fail(out.error, out.status) : json(await view(env, out.game, me));
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    try {
+      return await api(request, env, ctx, pathname);
+    } catch (error) {
+      console.log(error.stack);
+      return fail('Something went wrong on the server.', 500);
+    }
+  },
+
+  // Runs on a timer so an expired turn moves on even if nobody opens the app.
+  async scheduled(event, env, ctx) {
+    const found = await load(env.DB);
+    if (found && found.game.deadline !== null && Date.now() >= found.game.deadline) {
+      await update(env, ctx, (g) => (expire(g, Date.now()) ? undefined : 'nothing to do'));
+    }
+  },
+};
