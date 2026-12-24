@@ -3,19 +3,16 @@
 A name game for four friends. Name a pro athlete whose first name starts with the first letter of the
 last name before it. Michael Jordan, then James Harden, then Hakeem Olajuwon.
 
-## Put it online (one time)
+## Hosting
 
-1. Create a free account at https://dash.cloudflare.com and open **Workers & Pages** once, so your
-   account gets its `workers.dev` address.
-2. Create an API token (My Profile → API Tokens → Create Token). Use the **Edit Cloudflare Workers**
-   template and add the permission **Account → D1 → Edit**.
-3. Copy your **Account ID** (shown on the Workers & Pages page).
-4. In this GitHub repo: Settings → Secrets and variables → Actions → New repository secret. Add
-   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-5. Actions tab → **Deploy** → Run workflow. It builds the database, publishes the app and loads players.
-6. Open the address printed by the Deploy step (`https://gold-brick.<your-name>.workers.dev`)
-   **right away** and create the game. The first person to do this becomes the owner.
-7. Send each friend the address and their own code.
+Cloudflare builds and publishes the app on every push to `main` (Workers & Pages → gold-brick → Settings → Build).
+
+- Build command: `npm test`
+- Deploy command: `bash scripts/deploy.sh`
+- The build API token needs **Account → D1 → Edit**.
+
+The address is `https://gold-brick.<your-name>.workers.dev`. The first person to create the game there
+becomes the owner. Send each friend the address and their own code.
 
 On iPhone, add the site to the Home Screen first and open it from the icon before typing a code.
 Turn alerts only work that way.
@@ -39,7 +36,7 @@ Turn alerts only work that way.
 
 Seasons are first and last year, so gaps such as retirements don't show. Golfers show no years.
 Check each source's terms before using this for more than a private game.
-The player list refreshes every Tuesday (Actions → **Refresh players** to do it now).
+The player list loads on the first deploy and reloads when `scripts/build_players.py` changes.
 
 ## Working on it
 
