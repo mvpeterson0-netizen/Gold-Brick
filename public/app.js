@@ -13,6 +13,9 @@ let code = store.get();
 let game = null;
 let screen = 'home';
 let past = null; // finished games, loaded when Past games is opened
+// null while checking; true only once the server has saved this phone's sign-up.
+let alertsSaved = null;
+let alertsFor = null; // the code that was checked
 let message = '';
 let draft = '';
 let busy = false;
@@ -49,6 +52,7 @@ async function refresh() {
   if (!code) return start();
   try {
     accept(await call('/api/state'));
+    if (alertsFor !== code) syncAlerts();
     // Don't redraw over someone who is typing or ticking boxes.
     if (screen !== 'leagues' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
     else updateClock();
@@ -162,6 +166,8 @@ function homeScreen() {
       h('p', { class: 'note left' }, `${mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
       h('div', { class: 'clock' }, timeLeft()),
       enter),
+    alertsButton(),
+    message && h('p', { class: 'error', role: 'alert' }, message),
     h('button', { type: 'button', onclick: openPast }, 'Past games'),
     go('records', 'Group results'),
     go('leagues', 'Leagues'),
@@ -207,6 +213,28 @@ function turnCard() {
     h('p', { class: 'note' }, `${game.leagues.join(', ')} only. No suggestions or hints.`));
 }
 
+async function saveAlerts(subscription) {
+  await call('/api/push', { endpoint: subscription.endpoint });
+  alertsSaved = true;
+}
+
+// If alerts are already allowed, send the sign-up again so a failed or dropped save repairs itself.
+async function syncAlerts() {
+  alertsFor = code;
+  alertsSaved = null;
+  try {
+    if (Notification.permission === 'granted') {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) await saveAlerts(subscription);
+    }
+  } catch { /* the button stays up so they can retry */ }
+  alertsSaved = alertsSaved === true;
+  if (screen === 'home' || (screen === 'game' && document.activeElement?.id !== 'guess')) render();
+}
+
+const alertsButton = () => alertsSaved === false && h('button', { type: 'button', onclick: enableAlerts }, 'Turn on “your turn” alerts');
+
 async function enableAlerts() {
   try {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('On iPhone, add Gold Brick to your Home Screen first, then try again from the icon.');
@@ -214,7 +242,7 @@ async function enableAlerts() {
     const registration = await navigator.serviceWorker.ready;
     const key = Uint8Array.from(atob(game.pushKey.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
     const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    await call('/api/push', { endpoint: sub.endpoint });
+    await saveAlerts(sub);
     message = '';
     alert("Turn alerts are on for this phone.");
   } catch (error) { message = error.message; }
@@ -223,12 +251,11 @@ async function enableAlerts() {
 
 function gameScreen() {
   const latest = game.wall.length - 1;
-  const alertsOff = !('Notification' in window) || Notification.permission !== 'granted';
   return [
     header('GOLD BRICK', go('home', 'Home'), go('help', 'Rules')),
     h('div', { class: 'seats' }, game.players.map((p) => h('div', { class: ['seat', p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
       h('div', { class: 'dot' }, p.name.slice(0, 1).toUpperCase()), p.id === game.me ? 'You' : p.name))),
-    alertsOff && h('button', { type: 'button', onclick: enableAlerts }, 'Turn on “your turn” alerts'),
+    alertsButton(),
     h('div', { class: 'wall' },
       lastEvent() && h('p', { class: 'note' }, lastEvent()),
       h('p', { class: 'note' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
