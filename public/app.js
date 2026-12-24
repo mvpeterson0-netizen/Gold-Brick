@@ -11,7 +11,8 @@ let seenHelp = (() => { try { return localStorage.getItem(HELP_KEY) === '1'; } c
 
 let code = store.get();
 let game = null;
-let screen = 'game';
+let screen = 'home';
+let past = null; // finished games, loaded when Past games is opened
 let message = '';
 let draft = '';
 let busy = false;
@@ -49,7 +50,7 @@ async function refresh() {
   try {
     accept(await call('/api/state'));
     // Don't redraw over someone who is typing or ticking boxes.
-    if (screen !== 'leagues' && document.activeElement?.id !== 'guess') render();
+    if (screen !== 'leagues' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
     else updateClock();
   } catch (error) {
     if (error.status === 401 || error.status === 404) { code = null; store.set(null); game = null; message = error.message; return start(); }
@@ -142,7 +143,43 @@ function lastEvent() {
 }
 
 const header = (title, ...buttons) => h('header', {}, h('h1', {}, title), h('div', {}, buttons));
-const go = (to, label) => h('button', { type: 'button', onclick: () => { screen = to; message = ''; render(); } }, label);
+const go = (to, label) => h('button', { type: 'button', onclick: () => { screen = to; message = ''; render(); window.scrollTo(0, 0); } }, label);
+
+async function openPast() {
+  screen = 'past'; message = ''; past = null; render(); window.scrollTo(0, 0);
+  try { past = (await call('/api/history')).rounds; } catch (error) { message = error.message; }
+  render();
+}
+
+function homeScreen() {
+  const mine = game.turn === game.me;
+  const enter = go('game', 'Enter game');
+  enter.className = 'primary';
+  return [
+    header('GOLD BRICK', go('help', 'Rules')),
+    h('div', { class: 'card' },
+      h('b', {}, `Active game · Round ${game.round}`),
+      h('p', { class: 'note left' }, `${mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
+      h('div', { class: 'clock' }, timeLeft()),
+      enter),
+    h('button', { type: 'button', onclick: openPast }, 'Past games'),
+    go('records', 'Group results'),
+    go('leagues', 'Leagues'),
+    game.owner && go('owner', 'Player codes'),
+  ];
+}
+
+function pastScreen() {
+  let list;
+  if (!past) list = [h('p', { class: 'note' }, message || 'Loading…')];
+  else if (!past.length) list = [h('p', { class: 'note' }, 'No finished games yet.')];
+  else list = past.map((r) => h('details', { class: 'card' },
+    h('summary', {},
+      h('b', {}, `Round ${r.round} · ${r.winner === game.me ? 'You' : game.players[r.winner - 1].name} won`),
+      h('p', { class: 'note left' }, `${new Date(r.endedAt).toLocaleDateString()} · ${r.wall.length} ${r.wall.length === 1 ? 'brick' : 'bricks'}`)),
+    h('div', { class: 'wall' }, r.wall.map((b) => brickView(b, false)))));
+  return [header('PAST GAMES', go('home', 'Home')), ...list];
+}
 
 function turnCard() {
   const mine = game.turn === game.me;
@@ -188,7 +225,7 @@ function gameScreen() {
   const latest = game.wall.length - 1;
   const alertsOff = !('Notification' in window) || Notification.permission !== 'granted';
   return [
-    header('GOLD BRICK', go('help', 'Rules'), go('leagues', 'Leagues'), go('records', 'Records')),
+    header('GOLD BRICK', go('home', 'Home'), go('help', 'Rules')),
     h('div', { class: 'seats' }, game.players.map((p) => h('div', { class: ['seat', p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
       h('div', { class: 'dot' }, p.name.slice(0, 1).toUpperCase()), p.id === game.me ? 'You' : p.name))),
     alertsOff && h('button', { type: 'button', onclick: enableAlerts }, 'Turn on “your turn” alerts'),
@@ -202,24 +239,23 @@ function gameScreen() {
 
 function recordsScreen() {
   return [
-    header('ALL TIME', go('game', 'Back to game')),
+    header('GROUP RESULTS', go('home', 'Home')),
     ...[...game.players].sort((a, b) => b.wins - a.wins || b.bricks - a.bricks).map((p) => h('div', { class: 'card' },
       h('b', {}, p.id === game.me ? `${p.name} (you)` : p.name),
       h('div', { class: 'stats' }, [[p.wins, 'Wins'], [p.bricks, 'Bricks'], [p.gaveUp, 'Gave up'], [p.timedOut, 'Timed out']]
         .map(([n, label]) => h('div', {}, h('b', {}, String(n)), h('span', {}, label)))))),
     h('div', { class: 'card row' }, h('span', {}, 'Longest wall ever'), h('b', {}, `${game.longest} bricks`)),
-    game.owner && go('owner', 'Player codes'),
   ];
 }
 
 function leaguesScreen() {
   const boxes = ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'].map((league) => ({ league, el: h('input', { type: 'checkbox', checked: game.leagues.includes(league), disabled: !game.owner }) }));
   return [
-    header('LEAGUES', go('game', 'Back to game')),
+    header('LEAGUES', go('home', 'Home')),
     h('p', { class: 'note left' }, game.owner ? 'Names count only from the leagues turned on.' : 'Only the game owner can change this.'),
     ...boxes.map((b) => h('label', { class: 'check' }, b.league, b.el)),
     game.owner && h('button', { type: 'button', class: 'primary', onclick: async () => {
-      if (await act('/api/leagues', { leagues: boxes.filter((b) => b.el.checked).map((b) => b.league) })) { screen = 'game'; render(); }
+      if (await act('/api/leagues', { leagues: boxes.filter((b) => b.el.checked).map((b) => b.league) })) { screen = 'home'; render(); }
     } }, 'Save leagues'),
     message && h('p', { class: 'error' }, message),
   ];
@@ -227,7 +263,7 @@ function leaguesScreen() {
 
 function ownerScreen() {
   return [
-    header('PLAYER CODES', go('game', 'Play')),
+    header('PLAYER CODES', go('home', 'Home')),
     h('p', { class: 'note left' }, 'Text each friend their own code and this website. Save yours too: it gets you back in on a new phone.'),
     ...(game.invites || []).map((i) => h('div', { class: 'card row' },
       h('div', {}, h('b', {}, game.players[i.id - 1].name), h('div', { class: 'code' }, i.code)),
@@ -241,7 +277,7 @@ function ownerScreen() {
 function closeHelp() {
   seenHelp = true;
   try { localStorage.setItem(HELP_KEY, '1'); } catch { /* private mode */ }
-  screen = 'game';
+  screen = 'home';
   render();
   window.scrollTo(0, 0);
 }
@@ -265,14 +301,14 @@ function helpScreen() {
       'Give up or run out of time and you are out for the round.',
       'The next player has to answer the same letter.',
       'The last player standing wins. Then a new wall starts.'),
-    h('button', { type: 'button', class: 'primary', onclick: closeHelp }, seenHelp ? 'Back to game' : 'Got it'),
+    h('button', { type: 'button', class: 'primary', onclick: closeHelp }, seenHelp ? 'Back to home' : 'Got it'),
   ];
 }
 
 function render() {
   if (!game) return;
-  if (screen === 'game' && !seenHelp) screen = 'help';
-  const screens = { game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
+  if (screen === 'home' && !seenHelp) screen = 'help';
+  const screens = { home: homeScreen, past: pastScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
 }
 

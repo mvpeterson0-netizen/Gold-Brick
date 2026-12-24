@@ -131,6 +131,13 @@ async function api(request, env, ctx, path) {
   }
 
   if (path === '/api/state') return json(await view(env, (await load(env.DB)).game, me));
+  if (path === '/api/history') {
+    const { results } = await env.DB.prepare('SELECT round, ended_at, winner, wall FROM rounds ORDER BY round DESC LIMIT 100').all();
+    return json({ rounds: results.map((r) => ({
+      round: r.round, endedAt: r.ended_at, winner: r.winner,
+      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by }) => ({ name, next, league, y1, y2, by })),
+    })) });
+  }
   if (request.method !== 'POST') return fail('Not found', 404);
   if (path === '/api/guess') return guess(env, ctx, me, body.name);
 
