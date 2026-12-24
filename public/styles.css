@@ -46,3 +46,7 @@ label { font-size: 13px; font-weight: 600; color: var(--soft); display: flex; fl
 .check { flex-direction: row; justify-content: space-between; align-items: center; min-height: 58px; background: var(--card); border-radius: 14px; padding: 8px 16px; color: var(--text); font-size: 17px; }
 .check input { width: 26px; height: 26px; accent-color: var(--gold); }
 .code { font-family: ui-monospace, monospace; font-size: 18px; letter-spacing: 1px; }
+.card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.4; color: var(--soft); }
+header button { padding: 0 10px; }
+@media (max-width: 400px) { header h1 { font-size: 17px; } header div { gap: 4px; } header button { padding: 0 7px; font-size: 13px; } }
+header { flex-wrap: wrap; }

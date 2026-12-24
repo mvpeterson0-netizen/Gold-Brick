@@ -6,6 +6,9 @@ const store = {
   set: (v) => { try { v ? localStorage.setItem('gb-code', v) : localStorage.removeItem('gb-code'); } catch { /* private mode */ } },
 };
 
+const HELP_KEY = 'gb-seen-help';
+let seenHelp = (() => { try { return localStorage.getItem(HELP_KEY) === '1'; } catch { return false; } })();
+
 let code = store.get();
 let game = null;
 let screen = 'game';
@@ -185,7 +188,7 @@ function gameScreen() {
   const latest = game.wall.length - 1;
   const alertsOff = !('Notification' in window) || Notification.permission !== 'granted';
   return [
-    header('GOLD BRICK', go('leagues', 'Leagues'), go('records', 'Records')),
+    header('GOLD BRICK', go('help', 'Rules'), go('leagues', 'Leagues'), go('records', 'Records')),
     h('div', { class: 'seats' }, game.players.map((p) => h('div', { class: ['seat', p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
       h('div', { class: 'dot' }, p.name.slice(0, 1).toUpperCase()), p.id === game.me ? 'You' : p.name))),
     alertsOff && h('button', { type: 'button', onclick: enableAlerts }, 'Turn on “your turn” alerts'),
@@ -235,9 +238,41 @@ function ownerScreen() {
   ];
 }
 
+function closeHelp() {
+  seenHelp = true;
+  try { localStorage.setItem(HELP_KEY, '1'); } catch { /* private mode */ }
+  screen = 'game';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function helpScreen() {
+  const section = (title, ...lines) => h('div', { class: 'card' }, h('b', {}, title), h('ul', {}, lines.map((line) => h('li', {}, line))));
+  return [
+    header('HOW TO PLAY'),
+    section('Build the wall',
+      'Take turns naming a pro athlete, first and last name.',
+      'Your first name must start with the first letter of the last name before yours.',
+      'Michael Jordan, then James Harden, then Hakeem Olajuwon.'),
+    section('Your turn',
+      'You have 24 hours.',
+      'Close spelling counts.',
+      'No repeats in the same round.',
+      'A name that does not match costs you nothing. Try again before time runs out.',
+      `Leagues that count right now: ${game.leagues.join(', ')}.`,
+      'No hints or suggestions.'),
+    section('Winning',
+      'Give up or run out of time and you are out for the round.',
+      'The next player has to answer the same letter.',
+      'The last player standing wins. Then a new wall starts.'),
+    h('button', { type: 'button', class: 'primary', onclick: closeHelp }, seenHelp ? 'Back to game' : 'Got it'),
+  ];
+}
+
 function render() {
   if (!game) return;
-  const screens = { game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen };
+  if (screen === 'game' && !seenHelp) screen = 'help';
+  const screens = { game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
 }
 
