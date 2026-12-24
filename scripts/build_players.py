@@ -10,18 +10,33 @@ from datetime import date
 
 AGENT = {"User-Agent": "gold-brick-game/1.0 (private friends game)"}
 SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+# Only new or changed rows are written, which keeps reloads inside D1's daily write limit.
+UPSERT = """
+ON CONFLICT(fi,li,league,pid) DO UPDATE SET
+  first=excluded.first, last=excluded.last, display=excluded.display, next=excluded.next,
+  y1=COALESCE(excluded.y1, y1), y2=COALESCE(excluded.y2, y2)
+WHERE display IS NOT excluded.display OR next IS NOT excluded.next
+  OR y1 IS NOT COALESCE(excluded.y1, y1) OR y2 IS NOT COALESCE(excluded.y2, y2)"""
+wikidata_last = -65.0
+incomplete = []
 
 
 def get(url, accept=None):
     headers = dict(AGENT)
     if accept:
         headers["Accept"] = accept
-    for attempt in range(3):
+    # Wikidata can rate-limit to one request a minute, so space its requests out.
+    wikidata_host = url.startswith("https://query.wikidata.org/")
+    for attempt in range(4):
+        if wikidata_host:
+            global wikidata_last
+            time.sleep(max(0, wikidata_last + 65 - time.monotonic()))
+            wikidata_last = time.monotonic()
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=180) as reply:
                 return reply.read().decode("utf-8")
         except Exception:
-            if attempt == 2:
+            if attempt == 3:
                 raise
             time.sleep(10 * (attempt + 1))
 
@@ -105,6 +120,7 @@ def nba():
         years = {pid: (y1, y2) for pid, _, y1, y2 in wikidata("P3647", "National Basketball Association")}
     except Exception as error:
         print(f"NBA seasons unavailable: {error}", file=sys.stderr)
+        incomplete.append("NBA seasons")
         years = {}
     for p in players.get_players():
         y1, y2 = years.get(str(p["id"]), (None, None))
@@ -148,11 +164,11 @@ def main():
     values = list(rows.values())
     with open("players.sql", "w") as out:
         for i in range(0, len(values), 200):
-            out.write("INSERT OR REPLACE INTO players (fi,li,league,pid,first,last,display,next,y1,y2) VALUES\n")
-            out.write(",\n".join("(" + ",".join(map(quote, r)) + ")" for r in values[i:i + 200]) + ";\n")
+            out.write("INSERT INTO players (fi,li,league,pid,first,last,display,next,y1,y2) VALUES\n")
+            out.write(",\n".join("(" + ",".join(map(quote, r)) + ")" for r in values[i:i + 200]) + UPSERT + ";\n")
     print(f"players.sql: {len(values)} rows", file=sys.stderr)
-    if failed:
-        print("Missing leagues: " + ", ".join(failed), file=sys.stderr)
+    if failed or incomplete:
+        print("Missing leagues: " + ", ".join(failed + incomplete), file=sys.stderr)
     if not values:
         sys.exit(1)
 
