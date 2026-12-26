@@ -19,6 +19,7 @@ let alertsSaved = null;
 let alertsFor = null; // the code that was checked
 let message = '';
 let draft = '';
+let pick = null; // the extra steps for a name that isn't spelled right
 let busy = false;
 let skew = 0; // server clock minus phone clock
 
@@ -261,11 +262,48 @@ function pastScreen() {
   return [header('PAST GAMES', go('home', 'Home')), ...list];
 }
 
+const turnKey = () => `${game.round}:${game.turn}:${game.wall.length}`;
+
+// Send the typed name. The server either lays it, or asks for the next step.
+async function send(extra = {}) {
+  if (busy) return;
+  const name = draft;
+  busy = true; message = ''; render();
+  try {
+    const data = await call('/api/guess', { name, ...extra });
+    if (data.step) pick = { ...data, league: extra.league, turn: turnKey() };
+    else { accept(data); pick = null; draft = ''; }
+  } catch (error) {
+    message = error.message; pick = null;
+    try { accept(await call('/api/state')); } catch { /* keep what we have */ }
+  }
+  busy = false;
+  render();
+}
+
+const back = (label) => h('button', { type: 'button', class: 'danger', disabled: busy, onclick: () => { pick = null; render(); } }, label);
+
+function pickSteps() {
+  if (pick.step === 'league') return [
+    h('p', { class: 'note left' }, 'You typed ', h('b', {}, draft)),
+    h('b', {}, 'Which league did this player play in?'),
+    ...game.leagues.map((league) => h('button', { type: 'button', disabled: busy, onclick: () => send({ league }) }, league)),
+    back('Go back'),
+  ];
+  return [
+    h('p', { class: 'note left' }, pick.league),
+    h('b', { class: 'ask' }, 'Do you mean', h('span', {}, `${pick.preview}?`)),
+    h('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => send({ league: pick.league, confirm: true }) }, busy ? 'Checking…' : 'Yes, lay it'),
+    back('No, try again'),
+  ];
+}
+
 function turnCard() {
   const mine = game.turn === game.me;
   const need = game.letter;
   const input = h('input', { type: 'text', id: 'guess', placeholder: 'First and last name', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'send', oninput: (e) => { draft = e.target.value; } });
   input.value = draft;
+  if (pick && (!mine || pick.turn !== turnKey())) pick = null;
   return h('div', { class: 'card' },
     h('div', { class: 'prompt' },
       h('div', { class: 'letter big' }, need || '★'),
@@ -273,14 +311,15 @@ function turnCard() {
         h('b', {}, mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`),
         h('div', { class: 'clock' }, timeLeft()),
         h('p', { class: 'note left' }, need ? `First name starts with ${need}` : 'Any player to start the wall'))),
-    mine && h('form', { class: 'card', style: 'padding:0', onsubmit: async (e) => {
+    pick && pickSteps(),
+    mine && !pick && h('form', { class: 'card', style: 'padding:0', onsubmit: (e) => {
       e.preventDefault();
       input.blur();
-      if (await act('/api/guess', { name: draft })) { draft = ''; render(); }
+      send();
     } },
       h('label', {}, 'Player name', input),
       h('button', { class: 'primary', disabled: busy }, busy ? 'Checking…' : 'Lay the brick')),
-    mine && h('button', { type: 'button', class: 'danger', disabled: busy, onclick: () => {
+    mine && !pick && h('button', { type: 'button', class: 'danger', disabled: busy, onclick: () => {
       if (confirm('Give up? You are out until the next round.')) act('/api/giveup', { round: game.round });
     } }, 'Give up'),
     message && h('p', { class: 'error', role: 'alert' }, message),
@@ -402,7 +441,7 @@ function helpScreen() {
       'Michael Jordan, then James Harden, then Hakeem Olajuwon.'),
     section('Your turn',
       'You have 24 hours.',
-      'Close spelling counts.',
+      'Close spelling counts. If it is not exact, you pick the league and confirm.',
       'No repeats in the same round.',
       'A name that does not match costs you nothing. Try again before time runs out.',
       `Leagues that count right now: ${game.leagues.join(', ')}.`,

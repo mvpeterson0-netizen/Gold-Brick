@@ -76,3 +76,5 @@ details[open] summary { margin-bottom: 10px; }
 .reveal.gold > div { border-color: var(--gold); box-shadow: 0 0 40px rgba(242, 183, 5, .55); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .reveal > div { animation: none; } }
+.ask { display: block; font-size: 19px; text-align: center; }
+.ask span { display: block; font-size: 30px; color: var(--gold); }

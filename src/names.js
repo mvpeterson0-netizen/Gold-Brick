@@ -60,6 +60,15 @@ export const lastInitials = (letter) => [letter, ...(SOUND_ALIKE[letter] || [])]
 
 const allowed = (length) => (length <= 4 ? 1 : length <= 8 ? 2 : 3);
 
+// Spelled right: the last name exactly, and the first name exactly or as a known nickname.
+export const spelledRight = (typed, row) => row.last === typed.last && (row.first === typed.first || sameNickname(typed.first, row.first));
+
+// What the confirm screen shows: the first name and two letters of the last name.
+export function preview(display) {
+  const [first, ...rest] = display.trim().split(/\s+/);
+  return `${first} ${rest.join(' ').slice(0, 2)}…`;
+}
+
 // rows: [{ first, last, ... }]. Returns { match, others } or { problem: 'none' | 'unsure' }.
 export function findPlayer(typed, rows) {
   let best = Infinity;

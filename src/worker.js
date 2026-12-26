@@ -1,5 +1,5 @@
 import { newGame, layBrick, addPoints, retotal, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
-import { splitName, findPlayer, lastInitials } from './names.js';
+import { splitName, findPlayer, lastInitials, spelledRight, preview } from './names.js';
 import { lookupViews, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
 
@@ -129,15 +129,17 @@ export async function retryScore(env, ctx, key, waits = [2000, 8000]) {
   }
 }
 
-async function match(db, typed, initial, leagues) {
+async function candidates(db, typed, initial, leagues) {
   const lasts = lastInitials(typed.last[0]);
   const marks = (list) => list.map(() => '?').join(',');
   const { results } = await db.prepare(
     `SELECT first, last, display, next, league, pid, y1, y2 FROM players
      WHERE fi = ? AND li IN (${marks(lasts)}) AND league IN (${marks(leagues)})`,
   ).bind(initial, ...lasts, ...leagues).all();
-  return findPlayer(typed, results);
+  return results;
 }
+
+const match = async (db, typed, initial, leagues) => findPlayer(typed, await candidates(db, typed, initial, leagues));
 
 // Everything about a brick that comes from who was named.
 const identity = (hit, others) => ({
@@ -197,7 +199,7 @@ export async function rename(env, ctx, { round, at, name, force }) {
   return json(await view(env, out.game, 1));
 }
 
-async function guess(env, ctx, me, typedText) {
+async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   const typed = splitName(typedText);
   if (!typed) return fail('Type a first and last name.');
   const found = await load(env.DB);
@@ -205,10 +207,23 @@ async function guess(env, ctx, me, typedText) {
   if (game.turn !== me) return fail("It's not your turn.", 409);
   const need = letterNeeded(game);
   const initial = need ? need.toLowerCase() : typed.first[0];
-  const answer = await match(env.DB, typed, initial, game.leagues);
-  if (answer.problem) {
-    if (need && typed.first[0] !== initial) return fail(`The first name has to start with ${need}.`);
-    return fail("Couldn't match that. Check it and try again.");
+  // Checked against what was typed, so a near miss can't turn "Dan" into "Jan".
+  if (typed.first[0] !== initial) return fail(`The first name has to start with ${need}.`);
+  const results = await candidates(env.DB, typed, initial, game.leagues);
+  // A correctly spelled name goes straight on. Anything else asks for the league, then a yes.
+  // The league question comes even when nothing is close, so seeing it is no hint.
+  let answer = findPlayer(typed, results.filter((r) => spelledRight(typed, r)));
+  const checking = !!answer.problem;
+  if (checking) {
+    if (!league) return json({ step: 'league' });
+    answer = findPlayer(typed, results.filter((r) => r.league === league));
+    if (answer.problem) return fail("Couldn't match that. Check it and try again.");
+    if (confirm !== true) return json({ step: 'confirm', preview: preview(answer.match.display) });
+    // Namesakes in other leagues still count for the listing and the points.
+    const { first, last } = answer.match;
+    const all = findPlayer({ first, last }, results.filter((r) => r.first === first && r.last === last));
+    const id = (p) => `${p.league}:${String(p.pid).replace(/-n$/, '')}`;
+    answer.others = [all.match, ...all.others].filter((p) => id(p) !== id(answer.match));
   }
   const hit = answer.match;
   const key = `${hit.first} ${hit.last}`;
@@ -268,7 +283,7 @@ async function api(request, env, ctx, path) {
     })) });
   }
   if (request.method !== 'POST') return fail('Not found', 404);
-  if (path === '/api/guess') return guess(env, ctx, me, body.name);
+  if (path === '/api/guess') return guess(env, ctx, me, body);
   if (path === '/api/rename') return me === 1 ? rename(env, ctx, body) : fail('Only the game owner can change a name.', 403);
 
   let change;
