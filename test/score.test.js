@@ -4,8 +4,8 @@ import { lookupViews, matchingTitles, rating, tierFor } from '../src/score.js';
 import { newGame, layBrick } from '../src/game.js';
 
 test('tier edges', () => {
-  assert.deepEqual([50000, 49999, 20000, 19999, 8000, 7999, 2000, 1999, 0].map((v) => tierFor(v).points), [1, 2, 2, 3, 3, 5, 5, 8, 8]);
-  assert.equal(rating(1500).points, 8);
+  assert.deepEqual([50000, 49999, 20000, 19999, 8000, 7999, 500, 499, 0].map((v) => tierFor(v).points), [1, 2, 2, 3, 3, 5, 5, 8, 8]);
+  assert.equal(rating(300).points, 8);
 });
 
 const pages = { query: { pages: {

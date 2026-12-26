@@ -6,7 +6,7 @@ export const TIERS = [
   { name: 'Star', min: 50000, points: 1 },
   { name: 'Solid', min: 20000, points: 2 },
   { name: 'Rare', min: 8000, points: 3 },
-  { name: 'Deep cut', min: 2000, points: 5 },
+  { name: 'Deep cut', min: 500, points: 5 },
   { name: 'Gold Brick', min: 0, points: 8 },
 ];
 export const tierFor = (views) => TIERS.find((t) => views >= t.min);
