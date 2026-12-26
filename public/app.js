@@ -13,6 +13,7 @@ let code = store.get();
 let game = null;
 let screen = 'home';
 let past = null; // finished games, loaded when Past games is opened
+let openRound = null; // the past game left open
 // null while checking; true only once the server has saved this phone's sign-up.
 let alertsSaved = null;
 let alertsFor = null; // the code that was checked
@@ -42,7 +43,7 @@ async function call(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await reply.json().catch(() => ({ error: 'No answer from the server.' }));
-  if (!reply.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: reply.status });
+  if (!reply.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: reply.status, confirm: data.confirm });
   return data;
 }
 
@@ -167,7 +168,26 @@ function reveal() {
   setTimeout(() => el.remove(), 3200);
 }
 
-function brickView(brick, latest) {
+// Owner only: correct a name already on a wall.
+async function editBrick(brick, round) {
+  const name = prompt(`Change ${brick.name} to:`, brick.name)?.trim();
+  if (!name || name === brick.name || busy) return;
+  busy = true; message = '';
+  const send = (force) => call('/api/rename', { round, at: brick.at, name, force });
+  try {
+    let data;
+    try { data = await send(false); } catch (error) {
+      if (!error.confirm) throw error;
+      if (!confirm(`${error.message} Change it anyway?`)) return;
+      data = await send(true);
+    }
+    accept(data);
+    if (screen === 'past') past = (await call('/api/history')).rounds;
+  } catch (error) { alert(error.message); } finally { busy = false; }
+  render();
+}
+
+function brickView(brick, latest, round) {
   const space = brick.name.indexOf(' ');
   const first = brick.name.slice(0, space + 1);
   const rest = brick.name.slice(space + 1);
@@ -176,8 +196,11 @@ function brickView(brick, latest) {
       h('strong', {}, first, h('mark', {}, rest.slice(0, 1)), rest.slice(1)),
       h('small', {}, seasons(brick)),
       chip(brick),
+      brick.edited ? h('small', { class: 'also' }, `Changed by ${game.players[0].name}`) : null,
       brick.more ? h('small', { class: 'also' }, `Same name: ${brick.also.map(seasons).join(', ')}${brick.more > brick.also.length ? '…' : ''}`) : null),
-    h('small', {}, nameOf(brick.by)));
+    h('div', { class: 'who' },
+      h('small', {}, nameOf(brick.by)),
+      game.owner && h('button', { type: 'button', class: 'edit', 'aria-label': `Change ${brick.name}`, onclick: () => editBrick(brick, round) }, 'Edit')));
 }
 
 function lastEvent() {
@@ -220,11 +243,11 @@ function pastScreen() {
   let list;
   if (!past) list = [h('p', { class: 'note' }, message || 'Loading…')];
   else if (!past.length) list = [h('p', { class: 'note' }, 'No finished games yet.')];
-  else list = past.map((r) => h('details', { class: 'card' },
+  else list = past.map((r) => h('details', { class: 'card', open: r.round === openRound, ontoggle: (e) => { if (e.target.open) openRound = r.round; else if (openRound === r.round) openRound = null; } },
     h('summary', {},
       h('b', {}, `Round ${r.round} · ${r.winner === game.me ? 'You' : game.players[r.winner - 1].name} won`),
       h('p', { class: 'note left' }, `${new Date(r.endedAt).toLocaleDateString()} · ${r.wall.length} ${r.wall.length === 1 ? 'brick' : 'bricks'}`)),
-    h('div', { class: 'wall' }, r.wall.map((b) => brickView(b, false)))));
+    h('div', { class: 'wall' }, r.wall.map((b) => brickView(b, false, r.round)))));
   return [header('PAST GAMES', go('home', 'Home')), ...list];
 }
 
@@ -308,7 +331,7 @@ function gameScreen() {
       scoreboard(),
       lastEvent() && h('p', { class: 'note' }, lastEvent()),
       h('p', { class: 'note left' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
-      h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b, i) => brickView(b, i === latest)))),
+      h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b, i) => brickView(b, i === latest, game.round)))),
     turnCard(),
   ];
 }

@@ -34,6 +34,9 @@ label { font-size: 13px; font-weight: 600; color: var(--soft); display: flex; fl
 .brick small.also { display: block; }
 .brick small { font-size: 12px; color: var(--soft); }
 .brick mark { background: none; color: var(--gold); }
+.brick .who { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.brick button.edit { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.brick.latest button.edit { color: var(--bg); border-color: var(--bg); }
 .brick.latest { background: var(--gold); color: var(--bg); }
 .brick.latest small { color: var(--bg); }
 .brick.latest mark { color: var(--bg); text-decoration: underline; text-underline-offset: 4px; }

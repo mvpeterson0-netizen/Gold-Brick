@@ -50,6 +50,16 @@ export function addPoints(game, brick) {
   if (!p.rarest || brick.views < p.rarest.views) p.rarest = { name: brick.name, views: brick.views };
 }
 
+// Add every player's points up again from the bricks, for after an old name changes.
+export function retotal(game, bricks) {
+  for (const p of game.players) {
+    p.points = 0;
+    p.rated = 0;
+    delete p.rarest;
+  }
+  for (const b of bricks) if (b.points !== undefined) addPoints(game, b);
+}
+
 // reason: 'gaveUp' or 'timedOut'
 export function knockOut(game, reason, now) {
   const loser = player(game, game.turn);

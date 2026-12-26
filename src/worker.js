@@ -1,4 +1,4 @@
-import { newGame, layBrick, addPoints, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
+import { newGame, layBrick, addPoints, retotal, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials } from './names.js';
 import { lookupViews, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
@@ -114,11 +114,7 @@ export async function rescore(env, ctx) {
     if (g.round > 1 && past.at(-1)?.round !== g.round - 1) return 'not filed yet';
     g.wall.forEach(apply);
     const bricks = [...past.flatMap((r) => r.wall), ...g.wall].filter((b) => b.points !== undefined);
-    for (const p of g.players) {
-      const own = bricks.filter((b) => b.by === p.id);
-      p.points = own.reduce((sum, b) => sum + b.points, 0);
-      p.rated = own.length;
-    }
+    retotal(g, bricks);
     g.scale = SCALE;
   });
 }
@@ -133,6 +129,74 @@ export async function retryScore(env, ctx, key, waits = [2000, 8000]) {
   }
 }
 
+async function match(db, typed, initial, leagues) {
+  const lasts = lastInitials(typed.last[0]);
+  const marks = (list) => list.map(() => '?').join(',');
+  const { results } = await db.prepare(
+    `SELECT first, last, display, next, league, pid, y1, y2 FROM players
+     WHERE fi = ? AND li IN (${marks(lasts)}) AND league IN (${marks(leagues)})`,
+  ).bind(initial, ...lasts, ...leagues).all();
+  return findPlayer(typed, results);
+}
+
+// Everything about a brick that comes from who was named.
+const identity = (hit, others) => ({
+  key: `${hit.first} ${hit.last}`, name: hit.display, next: hit.next, league: hit.league, y1: hit.y1, y2: hit.y2,
+  also: others.slice(0, 3).map(({ league, y1, y2 }) => ({ league, y1, y2 })), more: others.length,
+});
+
+// The owner corrects a name already on a wall, this round or a finished one.
+// Who laid it and when stay the same. Who won and whose turn it is don't change.
+export async function rename(env, ctx, { round, at, name, force }) {
+  const typed = splitName(name);
+  if (!typed) return fail('Type a first and last name.');
+  const { game } = await load(env.DB);
+  const current = round === game.round;
+  const readWall = async () => {
+    const row = await env.DB.prepare('SELECT wall FROM rounds WHERE round = ?').bind(round).first();
+    return row && JSON.parse(row.wall);
+  };
+  const wall = current ? game.wall : await readWall();
+  const i = wall ? wall.findIndex((b) => b.at === at) : -1;
+  if (i < 0) return fail("Couldn't find that brick. Look again.", 409);
+
+  const answer = await match(env.DB, typed, typed.first[0], game.leagues);
+  if (answer.problem) return fail("Couldn't match that. Check it and try again.");
+  const hit = answer.match;
+  const found = identity(hit, answer.others);
+  if (wall.some((b, n) => n !== i && b.key === found.key)) return fail(`${hit.display} is already on that wall.`, 409);
+
+  const breaks = [];
+  const before = wall[i - 1];
+  const after = wall[i + 1];
+  if (before && typed.first[0].toUpperCase() !== before.next) breaks.push(`${hit.display} doesn't start with ${before.next}.`);
+  if (after && after.name[0].toUpperCase() !== hit.next) breaks.push(`The next name, ${after.name}, doesn't start with ${hit.next}.`);
+  if (breaks.length && force !== true) return json({ error: breaks.join(' '), confirm: true }, 409);
+
+  const rated = await score(hit.display, [hit.league, ...answer.others.map((o) => o.league)]);
+  if (rated.points === undefined) return fail("Couldn't score that name right now. Try again in a minute.", 503);
+  const swap = (b) => ({ ...found, ...rated, by: b.by, at: b.at, edited: true });
+
+  const { results } = await env.DB.prepare('SELECT round, wall FROM rounds ORDER BY round').all();
+  const past = results.map((r) => ({ round: r.round, wall: JSON.parse(r.wall).map((b) => (r.round === round && b.at === at ? swap(b) : b)) }));
+  const out = await update(env, ctx, (g) => {
+    // A round that ended a moment ago may not be filed yet.
+    if (g.round > 1 && past.at(-1)?.round !== g.round - 1) return 'The game moved on. Try again.';
+    if (current) {
+      const n = g.round === round ? g.wall.findIndex((b) => b.at === at) : -1;
+      if (n < 0) return 'The game moved on. Try again.';
+      if (g.wall.some((b, m) => m !== n && b.key === found.key)) return `${hit.display} is already on that wall.`;
+      g.wall[n] = swap(g.wall[n]);
+    }
+    retotal(g, [...past.flatMap((r) => r.wall), ...g.wall]);
+  });
+  if (out.error) return fail(out.error, out.status);
+  if (!current) {
+    await env.DB.prepare('UPDATE rounds SET wall = ? WHERE round = ?').bind(JSON.stringify(past.find((r) => r.round === round).wall), round).run();
+  }
+  return json(await view(env, out.game, 1));
+}
+
 async function guess(env, ctx, me, typedText) {
   const typed = splitName(typedText);
   if (!typed) return fail('Type a first and last name.');
@@ -141,13 +205,7 @@ async function guess(env, ctx, me, typedText) {
   if (game.turn !== me) return fail("It's not your turn.", 409);
   const need = letterNeeded(game);
   const initial = need ? need.toLowerCase() : typed.first[0];
-  const lasts = lastInitials(typed.last[0]);
-  const marks = (list) => list.map(() => '?').join(',');
-  const { results } = await env.DB.prepare(
-    `SELECT first, last, display, next, league, pid, y1, y2 FROM players
-     WHERE fi = ? AND li IN (${marks(lasts)}) AND league IN (${marks(game.leagues)})`,
-  ).bind(initial, ...lasts, ...game.leagues).all();
-  const answer = findPlayer(typed, results);
+  const answer = await match(env.DB, typed, initial, game.leagues);
   if (answer.problem) {
     if (need && typed.first[0] !== initial) return fail(`The first name has to start with ${need}.`);
     return fail("Couldn't match that. Check it and try again.");
@@ -160,7 +218,7 @@ async function guess(env, ctx, me, typedText) {
     if (expire(g, Date.now())) return 'Time ran out on that turn.';
     if (g.turn !== me || letterNeeded(g) !== need) return 'The game moved on. Look again.';
     if (g.wall.some((b) => b.key === key)) return `${hit.display} is already on the wall.`;
-    layBrick(g, me, { key, name: hit.display, next: hit.next, league: hit.league, y1: hit.y1, y2: hit.y2, also: answer.others.slice(0, 3).map(({ league, y1, y2 }) => ({ league, y1, y2 })), more: answer.others.length, ...rated }, Date.now());
+    layBrick(g, me, { ...identity(hit, answer.others), ...rated }, Date.now());
   });
   if (out.error) return fail(out.error, out.status);
   if (rated.points === undefined) ctx.waitUntil(retryScore(env, ctx, key));
@@ -206,11 +264,12 @@ async function api(request, env, ctx, path) {
     const { results } = await env.DB.prepare('SELECT round, ended_at, winner, wall FROM rounds ORDER BY round DESC LIMIT 100').all();
     return json({ rounds: results.map((r) => ({
       round: r.round, endedAt: r.ended_at, winner: r.winner,
-      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by, tier, points }) => ({ name, next, league, y1, y2, by, tier, points })),
+      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by, at, edited, tier, points }) => ({ name, next, league, y1, y2, by, at, edited, tier, points })),
     })) });
   }
   if (request.method !== 'POST') return fail('Not found', 404);
   if (path === '/api/guess') return guess(env, ctx, me, body.name);
+  if (path === '/api/rename') return me === 1 ? rename(env, ctx, body) : fail('Only the game owner can change a name.', 403);
 
   let change;
   if (path === '/api/giveup') {
