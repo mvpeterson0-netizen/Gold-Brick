@@ -188,21 +188,57 @@ async function editBrick(brick, round) {
   render();
 }
 
+// Tap a brick: who the player is and how often their Wikipedia page is read.
+async function showPlayer(brick, round) {
+  document.querySelector('.reveal')?.remove();
+  document.querySelector('.sheet')?.remove();
+  const views = h('div', { class: 'views' }, '…');
+  const info = h('div', { class: 'about' }, h('p', { class: 'note' }, 'Looking up…'));
+  const close = () => sheet.remove();
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': brick.name, onclick: (e) => { if (e.target === sheet) close(); } },
+    h('div', { class: 'card' },
+      h('div', {},
+        h('b', { class: 'who' }, brick.name),
+        h('p', { class: 'note left' }, seasons(brick)),
+        brick.more ? h('p', { class: 'note left' }, `Same name: ${brick.also.map(seasons).join(', ')}`) : null),
+      h('div', { class: 'viewbox' }, views, h('span', {}, 'Wikipedia views a month'), chip(brick)),
+      info,
+      h('p', { class: 'note left' }, `Named by ${nameOf(brick.by)} · ${new Date(brick.at).toLocaleDateString()}`),
+      h('button', { type: 'button', class: 'primary', onclick: close }, 'Close')));
+  document.body.append(sheet);
+  try {
+    const data = await call(`/api/player?round=${round}&at=${brick.at}`);
+    views.textContent = data.views === null ? 'Not counted yet' : data.views.toLocaleString();
+    const w = data.wiki;
+    info.replaceChildren(...(w ? [
+      w.description ? h('b', {}, w.description) : '',
+      w.about ? h('p', {}, w.about) : '',
+      w.teams.length ? h('div', {}, h('b', {}, 'Teams'), h('ul', {}, w.teams.map((team) => h('li', {}, team)))) : '',
+      w.shared ? h('p', { class: 'note left' }, 'Several athletes share this name. This is the best known one, which is also how points are counted.') : '',
+      h('a', { href: w.url, target: '_blank', rel: 'noopener' }, 'Read on Wikipedia'),
+    ] : [h('p', { class: 'note left' }, data.offline ? "Can't reach Wikipedia right now. Try again in a minute." : 'No Wikipedia page found for this player.')]));
+  } catch (error) {
+    views.textContent = '–';
+    info.replaceChildren(h('p', { class: 'error' }, error.message));
+  }
+}
+
 // Holding a finger still on a brick opens the change box. Scrolling or letting go early does nothing.
 function longPress(el, action) {
-  let timer, x, y;
+  let timer, x, y, held = false;
   const stop = () => clearTimeout(timer);
-  el.addEventListener('pointerdown', (e) => { stop(); x = e.clientX; y = e.clientY; timer = setTimeout(action, 600); });
+  el.addEventListener('pointerdown', (e) => { stop(); held = false; x = e.clientX; y = e.clientY; timer = setTimeout(() => { held = true; action(); }, 600); });
   el.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
   for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, stop);
   el.addEventListener('contextmenu', (e) => e.preventDefault());
+  return () => held; // lets a tap tell itself apart from the end of a long press
 }
 
 function brickView(brick, latest, round) {
   const space = brick.name.indexOf(' ');
   const first = brick.name.slice(0, space + 1);
   const rest = brick.name.slice(space + 1);
-  const el = h('div', { class: ['brick', latest && 'latest', game.owner && 'holdable'].filter(Boolean).join(' ') },
+  const el = h('div', { class: ['brick', latest && 'latest', game.owner && 'holdable'].filter(Boolean).join(' '), role: 'button', tabindex: '0', onkeydown: (e) => { if (e.key === 'Enter') showPlayer(brick, round); } },
     h('div', {},
       h('strong', {}, first, h('mark', {}, rest.slice(0, 1)), rest.slice(1)),
       h('small', {}, seasons(brick)),
@@ -210,7 +246,8 @@ function brickView(brick, latest, round) {
       brick.edited ? h('small', { class: 'also' }, `Changed by ${game.players[0].name}`) : null,
       brick.more ? h('small', { class: 'also' }, `Same name: ${brick.also.map(seasons).join(', ')}${brick.more > brick.also.length ? '…' : ''}`) : null),
     h('small', {}, nameOf(brick.by)));
-  if (game.owner) longPress(el, () => editBrick(brick, round));
+  const held = game.owner ? longPress(el, () => editBrick(brick, round)) : () => false;
+  el.addEventListener('click', () => { if (!held()) showPlayer(brick, round); });
   return el;
 }
 
@@ -443,6 +480,7 @@ function helpScreen() {
       'You have 24 hours.',
       'Close spelling counts. If it is not exact, you pick the league and confirm.',
       'No repeats in the same round.',
+      'Tap any brick to read about that player.',
       'A name that does not match costs you nothing. Try again before time runs out.',
       `Leagues that count right now: ${game.leagues.join(', ')}.`,
       'No hints or suggestions.'),

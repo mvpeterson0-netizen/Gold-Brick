@@ -1,6 +1,6 @@
 import { newGame, layBrick, addPoints, retotal, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials, spelledRight, preview } from './names.js';
-import { lookupViews, rating, SCALE } from './score.js';
+import { lookupViews, lookupAbout, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -199,6 +199,26 @@ export async function rename(env, ctx, { round, at, name, force }) {
   return json(await view(env, out.game, 1));
 }
 
+// The tap-a-brick card. Only answers for names already on a wall, so it can't be used to look for names.
+async function about(env, game, round, at) {
+  let wall = game.wall;
+  if (round !== game.round) {
+    const row = await env.DB.prepare('SELECT wall FROM rounds WHERE round = ?').bind(round).first();
+    wall = row ? JSON.parse(row.wall) : [];
+  }
+  const brick = wall.find((b) => b.at === at);
+  if (!brick) return fail("Couldn't find that brick.", 404);
+  let wiki = null;
+  let offline = false;
+  try {
+    wiki = await lookupAbout(brick.name, [brick.league, ...(brick.also || []).map((a) => a.league)]);
+  } catch (error) {
+    console.log('lookup failed', error.message);
+    offline = true;
+  }
+  return json({ views: brick.views ?? null, wiki, offline });
+}
+
 async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   const typed = splitName(typedText);
   if (!typed) return fail('Type a first and last name.');
@@ -275,6 +295,10 @@ async function api(request, env, ctx, path) {
   }
 
   if (path === '/api/state') return json(await view(env, (await load(env.DB)).game, me));
+  if (path === '/api/player') {
+    const params = new URL(request.url).searchParams;
+    return about(env, (await load(env.DB)).game, Number(params.get('round')), Number(params.get('at')));
+  }
   if (path === '/api/history') {
     const { results } = await env.DB.prepare('SELECT round, ended_at, winner, wall FROM rounds ORDER BY round DESC LIMIT 100').all();
     return json({ rounds: results.map((r) => ({

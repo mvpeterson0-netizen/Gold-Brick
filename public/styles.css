@@ -76,5 +76,16 @@ details[open] summary { margin-bottom: 10px; }
 .reveal.gold > div { border-color: var(--gold); box-shadow: 0 0 40px rgba(242, 183, 5, .55); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .reveal > div { animation: none; } }
+.brick { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.sheet { position: fixed; inset: 0; z-index: 9; display: flex; align-items: flex-end; justify-content: center; background: rgba(10, 8, 5, .78); }
+.sheet > .card { width: 100%; max-width: 440px; max-height: 88dvh; overflow-y: auto; border-radius: 20px 20px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.sheet .card > * { flex-shrink: 0; }
+.who { display: block; font-size: 24px; }
+.viewbox { background: var(--bg); border-radius: 12px; padding: 14px; text-align: center; }
+.viewbox .views { font-size: 34px; font-weight: 900; color: var(--gold); font-variant-numeric: tabular-nums; }
+.viewbox span:not(.chip) { display: block; font-size: 12px; color: var(--soft); }
+.about p { margin: 6px 0; font-size: 15px; line-height: 1.45; color: var(--soft); }
+.about ul { margin: 6px 0; }
+.about a { display: inline-block; padding: 10px 0; color: var(--gold); font-weight: 700; }
 .ask { display: block; font-size: 19px; text-align: center; }
 .ask span { display: block; font-size: 30px; color: var(--gold); }
