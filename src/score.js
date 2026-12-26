@@ -1,0 +1,70 @@
+// How obscure a player is, from average monthly English Wikipedia views over the last 12 full months.
+// Looked up only after a name is accepted, so it never hints at who to name.
+import { normalize } from './names.js';
+
+export const TIERS = [
+  { name: 'Star', min: 50000, points: 1 },
+  { name: 'Solid', min: 10000, points: 2 },
+  { name: 'Deep cut', min: 2000, points: 3 },
+  { name: 'Gold Brick', min: 0, points: 5 },
+];
+export const tierFor = (views) => TIERS.find((t) => views >= t.min);
+
+const SPORT = {
+  NFL: { search: 'football', match: /american football|gridiron|national football league/i },
+  MLB: { search: 'baseball', match: /baseball/i },
+  NBA: { search: 'basketball', match: /basketball/i },
+  NHL: { search: 'ice hockey', match: /hockey/i },
+  PGA: { search: 'golfer', match: /golf/i },
+};
+const SUFFIX = / (jr|sr|ii|iii|iv|v)$/;
+const bare = (name) => normalize(name.replace(/\s*\(.*\)$/, '')).replace(SUFFIX, '').replace(/ /g, '');
+
+// Wikipedia pages that are this name AND this sport.
+export function matchingTitles(reply, name, league) {
+  const want = bare(name);
+  const redirected = new Set((reply.query?.redirects || []).filter((r) => bare(r.from) === want).map((r) => r.to));
+  return Object.values(reply.query?.pages || {})
+    .filter((p) => (bare(p.title) === want || redirected.has(p.title)) && SPORT[league].match.test(`${p.description || ''} ${p.extract || ''}`))
+    .map((p) => p.title);
+}
+
+const stamp = (date) => date.toISOString().slice(0, 10).replace(/-/g, '') + '00';
+
+async function getJson(url, signal, fetcher) {
+  const reply = await fetcher(url, { signal, headers: { 'User-Agent': 'gold-brick-game/1.0 (private friends game)' } });
+  if (reply.status === 404) return null;
+  if (!reply.ok) throw new Error(`Wikipedia answered ${reply.status}`);
+  return reply.json();
+}
+
+async function monthlyViews(title, now, signal, fetcher) {
+  const today = new Date(now);
+  const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0));
+  const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 12, 1));
+  const data = await getJson(`https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/${encodeURIComponent(title.replace(/ /g, '_'))}/monthly/${stamp(start)}/${stamp(end)}`, signal, fetcher);
+  return Math.round((data?.items || []).reduce((sum, i) => sum + i.views, 0) / 12);
+}
+
+// Average monthly views. When several athletes share the name, the best known one counts,
+// so a common name can't be used to collect extra points. No page at all counts as 0.
+// Throws if Wikipedia can't be reached; the caller tries again later.
+export async function lookupViews(name, leagues, { now = Date.now(), fetcher = (...a) => fetch(...a), signal = AbortSignal.timeout(5000) } = {}) {
+  const titles = new Set();
+  for (const league of new Set(leagues)) {
+    const query = new URLSearchParams({
+      action: 'query', format: 'json', generator: 'search', gsrsearch: `${name} ${SPORT[league].search}`, gsrlimit: '10',
+      prop: 'description|extracts', exintro: '1', explaintext: '1', exsentences: '2', exlimit: 'max', redirects: '1',
+    });
+    const reply = await getJson(`https://en.wikipedia.org/w/api.php?${query}`, signal, fetcher);
+    if (!reply) throw new Error('Wikipedia search unavailable');
+    for (const title of matchingTitles(reply, name, league)) titles.add(title);
+  }
+  const views = await Promise.all([...titles].map((t) => monthlyViews(t, now, signal, fetcher)));
+  return Math.max(0, ...views);
+}
+
+export function rating(views) {
+  const tier = tierFor(views);
+  return { views, tier: tier.name, points: tier.points };
+}

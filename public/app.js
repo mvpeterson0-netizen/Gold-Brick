@@ -125,6 +125,48 @@ function seasons(b) {
   return `${b.league} · ${b.y1}${end === String(b.y1) ? '' : '–' + end}`;
 }
 
+const TIER_CLASS = { Star: 'star', Solid: 'solid', 'Deep cut': 'deep', 'Gold Brick': 'gold' };
+
+function chip(brick) {
+  if (!brick.tier) return null;
+  return h('span', { class: `chip ${TIER_CLASS[brick.tier]}` }, `${brick.tier} +${brick.points}`);
+}
+
+// Scoreboard that floats over the top right of the wall. Tap it to shrink it out of the way.
+let boardSmall = false;
+function scoreboard() {
+  const ranked = [...game.players].sort((x, y) => (y.points || 0) - (x.points || 0));
+  const top = ranked[0].points || 0;
+  const rows = ranked.map((p) => h('tr', { class: [p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
+    h('th', { scope: 'row' }, top > 0 && (p.points || 0) === top ? '👑 ' : '', p.id === game.me ? 'You' : p.name),
+    h('td', {}, String(p.points || 0)),
+    h('td', {}, p.rated ? (p.points / p.rated).toFixed(1) : '–')));
+  return h('div', { class: 'scoreboard' },
+    h('button', { type: 'button', 'aria-expanded': String(!boardSmall), onclick: () => { boardSmall = !boardSmall; render(); } },
+      boardSmall ? '🏆 Scores' : h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, '🏆'), h('th', {}, 'Total'), h('th', {}, 'Avg'))),
+        h('tbody', {}, rows))));
+}
+
+// A short pop-up the first time this phone sees a newly scored brick.
+const SEEN_KEY = 'gb-seen-brick';
+let seenBrick = (() => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } })();
+function reveal() {
+  const brick = game.wall[game.wall.length - 1];
+  if (!brick || !brick.tier || brick.at <= seenBrick) return;
+  seenBrick = brick.at;
+  try { localStorage.setItem(SEEN_KEY, String(seenBrick)); } catch { /* private mode */ }
+  document.querySelector('.reveal')?.remove();
+  const el = h('div', { class: `reveal ${TIER_CLASS[brick.tier]}`, role: 'status', onclick: () => el.remove() },
+    h('div', {},
+      h('small', {}, `${nameOf(brick.by)} named`),
+      h('b', {}, brick.name),
+      h('div', { class: 'big' }, `+${brick.points}`),
+      h('span', {}, brick.tier)));
+  document.body.append(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
 function brickView(brick, latest) {
   const space = brick.name.indexOf(' ');
   const first = brick.name.slice(0, space + 1);
@@ -133,6 +175,7 @@ function brickView(brick, latest) {
     h('div', {},
       h('strong', {}, first, h('mark', {}, rest.slice(0, 1)), rest.slice(1)),
       h('small', {}, seasons(brick)),
+      chip(brick),
       brick.more ? h('small', { class: 'also' }, `Same name: ${brick.also.map(seasons).join(', ')}${brick.more > brick.also.length ? '…' : ''}`) : null),
     h('small', {}, nameOf(brick.by)));
 }
@@ -261,11 +304,10 @@ function gameScreen() {
   const latest = game.wall.length - 1;
   return [
     header('GOLD BRICK', go('home', 'Home'), go('help', 'Rules')),
-    h('div', { class: 'seats' }, game.players.map((p) => h('div', { class: ['seat', p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
-      h('div', { class: 'dot' }, p.name.slice(0, 1).toUpperCase()), p.id === game.me ? 'You' : p.name))),
     h('div', { class: 'wall' },
+      scoreboard(),
       lastEvent() && h('p', { class: 'note' }, lastEvent()),
-      h('p', { class: 'note' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
+      h('p', { class: 'note left' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
       h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b, i) => brickView(b, i === latest)))),
     turnCard(),
   ];
@@ -274,10 +316,11 @@ function gameScreen() {
 function recordsScreen() {
   return [
     header('GROUP RESULTS', go('home', 'Home')),
-    ...[...game.players].sort((a, b) => b.wins - a.wins || b.bricks - a.bricks).map((p) => h('div', { class: 'card' },
+    ...[...game.players].sort((a, b) => b.wins - a.wins || (b.points || 0) - (a.points || 0)).map((p) => h('div', { class: 'card' },
       h('b', {}, p.id === game.me ? `${p.name} (you)` : p.name),
       h('div', { class: 'stats' }, [[p.wins, 'Wins'], [p.bricks, 'Bricks'], [p.gaveUp, 'Gave up'], [p.timedOut, 'Timed out']]
-        .map(([n, label]) => h('div', {}, h('b', {}, String(n)), h('span', {}, label)))))),
+        .map(([n, label]) => h('div', {}, h('b', {}, String(n)), h('span', {}, label)))),
+      h('p', { class: 'note left' }, p.rated ? `${p.points} points · ${(p.points / p.rated).toFixed(1)} per pick · Rarest: ${p.rarest.name}` : 'No points yet'))),
     h('div', { class: 'card row' }, h('span', {}, 'Longest wall ever'), h('b', {}, `${game.longest} bricks`)),
   ];
 }
@@ -331,6 +374,11 @@ function helpScreen() {
       'A name that does not match costs you nothing. Try again before time runs out.',
       `Leagues that count right now: ${game.leagues.join(', ')}.`,
       'No hints or suggestions.'),
+    section('Points',
+      'Lesser-known players score more: Star 1, Solid 2, Deep cut 3, Gold Brick 5.',
+      'Based on monthly Wikipedia page views over the past year.',
+      'Players who share a name score as the best known one.',
+      'Points do not change who wins a round.'),
     section('Winning',
       'Give up or run out of time and you are out for the round.',
       'The next player has to answer the same letter.',
@@ -344,6 +392,7 @@ function render() {
   if (screen === 'home' && !seenHelp) screen = 'help';
   const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
+  if (screen === 'game') reveal();
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');

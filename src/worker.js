@@ -1,5 +1,6 @@
-import { newGame, layBrick, knockOut, expire, letterNeeded, LEAGUES } from './game.js';
+import { newGame, layBrick, addPoints, knockOut, expire, letterNeeded, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials } from './names.js';
+import { lookupViews, rating } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -73,6 +74,29 @@ async function view(env, game, me) {
   return { ...game, me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
 }
 
+async function score(name, leagues) {
+  try {
+    return rating(await lookupViews(name, leagues));
+  } catch (error) {
+    console.log('scoring failed', error.message);
+    return {}; // left unscored; the timer tries again
+  }
+}
+
+// Score one brick on the current wall that is still waiting (a failed lookup, or laid before points).
+async function scorePending(env, ctx) {
+  const found = await load(env.DB);
+  const brick = found?.game.wall.find((b) => b.points === undefined);
+  if (!brick) return;
+  const rated = await score(brick.name, [brick.league, ...(brick.also || []).map((a) => a.league)]);
+  if (rated.points === undefined) return;
+  await update(env, ctx, (g) => {
+    const same = g.wall.find((b) => b.key === brick.key && b.points === undefined);
+    if (!same) return 'nothing to do';
+    addPoints(g, Object.assign(same, rated));
+  });
+}
+
 async function guess(env, ctx, me, typedText) {
   const typed = splitName(typedText);
   if (!typed) return fail('Type a first and last name.');
@@ -94,11 +118,13 @@ async function guess(env, ctx, me, typedText) {
   }
   const hit = answer.match;
   const key = `${hit.first} ${hit.last}`;
+  const onWall = game.wall.some((b) => b.key === key);
+  const rated = onWall ? {} : await score(hit.display, [hit.league, ...answer.others.map((o) => o.league)]);
   const out = await update(env, ctx, (g) => {
     if (expire(g, Date.now())) return 'Time ran out on that turn.';
     if (g.turn !== me || letterNeeded(g) !== need) return 'The game moved on. Look again.';
     if (g.wall.some((b) => b.key === key)) return `${hit.display} is already on the wall.`;
-    layBrick(g, me, { key, name: hit.display, next: hit.next, league: hit.league, y1: hit.y1, y2: hit.y2, also: answer.others.slice(0, 3).map(({ league, y1, y2 }) => ({ league, y1, y2 })), more: answer.others.length }, Date.now());
+    layBrick(g, me, { key, name: hit.display, next: hit.next, league: hit.league, y1: hit.y1, y2: hit.y2, also: answer.others.slice(0, 3).map(({ league, y1, y2 }) => ({ league, y1, y2 })), more: answer.others.length, ...rated }, Date.now());
   });
   return out.error ? fail(out.error, out.status) : json(await view(env, out.game, me));
 }
@@ -135,7 +161,7 @@ async function api(request, env, ctx, path) {
     const { results } = await env.DB.prepare('SELECT round, ended_at, winner, wall FROM rounds ORDER BY round DESC LIMIT 100').all();
     return json({ rounds: results.map((r) => ({
       round: r.round, endedAt: r.ended_at, winner: r.winner,
-      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by }) => ({ name, next, league, y1, y2, by })),
+      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by, tier, points }) => ({ name, next, league, y1, y2, by, tier, points })),
     })) });
   }
   if (request.method !== 'POST') return fail('Not found', 404);
@@ -182,5 +208,6 @@ export default {
     if (found && found.game.deadline !== null && Date.now() >= found.game.deadline) {
       await update(env, ctx, (g) => (expire(g, Date.now()) ? undefined : 'nothing to do'));
     }
+    await scorePending(env, ctx);
   },
 };

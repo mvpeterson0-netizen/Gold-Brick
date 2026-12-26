@@ -22,6 +22,7 @@ Turn alerts only work that way.
 - Turns go in the order the names were entered. Each turn lasts 24 hours.
 - Giving up or running out of time knocks you out of the round. The last player standing wins.
 - The clock in the very first round starts after the first name.
+- Lesser-known players score more points (monthly Wikipedia views). Points don't decide the round.
 - A name can be used once per round. A wrong or unmatched name costs nothing but time.
 - Close spelling counts. The app never suggests names.
 

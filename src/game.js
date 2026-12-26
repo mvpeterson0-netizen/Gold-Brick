@@ -5,7 +5,7 @@ export const LEAGUES = ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'];
 export const DEFAULT_LEAGUES = ['NFL', 'MLB', 'NBA'];
 
 export function newGame(names) {
-  const players = names.map((name, i) => ({ id: i + 1, name, out: false, wins: 0, bricks: 0, gaveUp: 0, timedOut: 0 }));
+  const players = names.map((name, i) => ({ id: i + 1, name, out: false, wins: 0, bricks: 0, gaveUp: 0, timedOut: 0, points: 0, rated: 0 }));
   return {
     players,
     leagues: [...DEFAULT_LEAGUES],
@@ -35,10 +35,19 @@ function nextAlive(game, fromId) {
 export function layBrick(game, playerId, brick, now) {
   game.wall.push({ ...brick, by: playerId, at: now });
   player(game, playerId).bricks += 1;
+  if (brick.points) addPoints(game, game.wall[game.wall.length - 1]);
   game.longest = Math.max(game.longest, game.wall.length);
   game.last = { type: 'brick', by: playerId, at: now };
   game.turn = nextAlive(game, playerId);
   game.deadline = now + TURN_MS;
+}
+
+// Add a scored brick to its owner's totals. Games saved before points existed have none yet.
+export function addPoints(game, brick) {
+  const p = player(game, brick.by);
+  p.points = (p.points || 0) + brick.points;
+  p.rated = (p.rated || 0) + 1;
+  if (!p.rarest || brick.views < p.rarest.views) p.rarest = { name: brick.name, views: brick.views };
 }
 
 // reason: 'gaveUp' or 'timedOut'
