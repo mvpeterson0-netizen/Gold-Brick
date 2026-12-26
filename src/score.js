@@ -65,6 +65,9 @@ export async function lookupViews(name, leagues, { now = Date.now(), fetcher = (
   return Math.max(0, ...views);
 }
 
+// Raise this when the tiers change, so names already scored are moved to the new scale.
+export const SCALE = 2;
+
 export function rating(views) {
   const tier = tierFor(views);
   return { views, tier: tier.name, points: tier.points };

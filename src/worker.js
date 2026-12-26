@@ -1,6 +1,6 @@
 import { newGame, layBrick, addPoints, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials } from './names.js';
-import { lookupViews, rating } from './score.js';
+import { lookupViews, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -95,6 +95,31 @@ async function scorePending(env, ctx, key) {
     const same = g.wall.find((b) => b.key === brick.key && b.points === undefined);
     if (!same) return 'nothing to do';
     addPoints(g, Object.assign(same, rated));
+  });
+}
+
+// Put every scored name, past rounds included, on the current tiers and add the totals up again.
+// Works from the stored page views, so running it twice gives the same result.
+export async function rescore(env, ctx) {
+  const found = await load(env.DB);
+  if (!found || found.game.scale === SCALE) return;
+  const { results } = await env.DB.prepare('SELECT round, wall FROM rounds ORDER BY round').all();
+  const apply = (b) => (b.views === undefined ? b : Object.assign(b, rating(b.views)));
+  const past = results.map((r) => ({ round: r.round, wall: JSON.parse(r.wall).map(apply) }));
+  for (const { round, wall } of past) {
+    await env.DB.prepare('UPDATE rounds SET wall = ? WHERE round = ?').bind(JSON.stringify(wall), round).run();
+  }
+  await update(env, ctx, (g) => {
+    // A round that ended a moment ago may not be filed yet. The next run picks it up.
+    if (g.round > 1 && past.at(-1)?.round !== g.round - 1) return 'not filed yet';
+    g.wall.forEach(apply);
+    const bricks = [...past.flatMap((r) => r.wall), ...g.wall].filter((b) => b.points !== undefined);
+    for (const p of g.players) {
+      const own = bricks.filter((b) => b.by === p.id);
+      p.points = own.reduce((sum, b) => sum + b.points, 0);
+      p.rated = own.length;
+    }
+    g.scale = SCALE;
   });
 }
 
@@ -228,6 +253,7 @@ export default {
     if (found && found.game.deadline !== null && Date.now() >= found.game.deadline) {
       await update(env, ctx, (g) => (expire(g, Date.now()) ? undefined : 'nothing to do'));
     }
+    await rescore(env, ctx);
     await scorePending(env, ctx);
   },
 };
