@@ -84,17 +84,28 @@ async function score(name, leagues) {
 }
 
 // Score one brick on the current wall that is still waiting (a failed lookup, or laid before points).
-async function scorePending(env, ctx) {
+// With a key, only that brick. Returns true while it is still waiting.
+async function scorePending(env, ctx, key) {
   const found = await load(env.DB);
-  const brick = found?.game.wall.find((b) => b.points === undefined);
+  const brick = found?.game.wall.find((b) => b.points === undefined && (!key || b.key === key));
   if (!brick) return;
   const rated = await score(brick.name, [brick.league, ...(brick.also || []).map((a) => a.league)]);
-  if (rated.points === undefined) return;
+  if (rated.points === undefined) return true;
   await update(env, ctx, (g) => {
     const same = g.wall.find((b) => b.key === brick.key && b.points === undefined);
     if (!same) return 'nothing to do';
     addPoints(g, Object.assign(same, rated));
   });
+}
+
+// A lookup that failed while the name was being sent in gets two quick retries.
+// The waits stay short because a Worker is only kept alive about 30 seconds after it replies.
+// If both fail, the once-a-minute timer keeps trying.
+export async function retryScore(env, ctx, key, waits = [2000, 8000]) {
+  for (const ms of waits) {
+    await new Promise((done) => setTimeout(done, ms));
+    if (!(await scorePending(env, ctx, key))) return;
+  }
 }
 
 async function guess(env, ctx, me, typedText) {
@@ -126,7 +137,9 @@ async function guess(env, ctx, me, typedText) {
     if (g.wall.some((b) => b.key === key)) return `${hit.display} is already on the wall.`;
     layBrick(g, me, { key, name: hit.display, next: hit.next, league: hit.league, y1: hit.y1, y2: hit.y2, also: answer.others.slice(0, 3).map(({ league, y1, y2 }) => ({ league, y1, y2 })), more: answer.others.length, ...rated }, Date.now());
   });
-  return out.error ? fail(out.error, out.status) : json(await view(env, out.game, me));
+  if (out.error) return fail(out.error, out.status);
+  if (rated.points === undefined) ctx.waitUntil(retryScore(env, ctx, key));
+  return json(await view(env, out.game, me));
 }
 
 async function api(request, env, ctx, path) {
