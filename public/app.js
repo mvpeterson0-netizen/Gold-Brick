@@ -125,7 +125,7 @@ function seasons(b) {
   return `${b.league} · ${b.y1}${end === String(b.y1) ? '' : '–' + end}`;
 }
 
-const TIER_CLASS = { Star: 'star', Solid: 'solid', 'Deep cut': 'deep', 'Gold Brick': 'gold' };
+const TIER_CLASS = { Star: 'star', Solid: 'solid', Rare: 'rare', 'Deep cut': 'deep', 'Gold Brick': 'gold' };
 
 function chip(brick) {
   if (!brick.tier) return null;
@@ -375,7 +375,7 @@ function helpScreen() {
       `Leagues that count right now: ${game.leagues.join(', ')}.`,
       'No hints or suggestions.'),
     section('Points',
-      'Lesser-known players score more: Star 1, Solid 2, Deep cut 3, Gold Brick 5.',
+      'Lesser-known players score more: Star 1, Solid 2, Rare 3, Deep cut 5, Gold Brick 8.',
       'Based on monthly Wikipedia page views over the past year.',
       'Players who share a name score as the best known one.',
       'Points do not change who wins a round.'),

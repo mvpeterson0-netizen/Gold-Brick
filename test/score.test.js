@@ -4,8 +4,8 @@ import { lookupViews, matchingTitles, rating, tierFor } from '../src/score.js';
 import { newGame, layBrick } from '../src/game.js';
 
 test('tier edges', () => {
-  assert.deepEqual([50000, 49999, 10000, 2000, 1999, 0].map((v) => tierFor(v).points), [1, 2, 2, 3, 5, 5]);
-  assert.equal(rating(1500).points, 5);
+  assert.deepEqual([50000, 49999, 20000, 19999, 8000, 7999, 2000, 1999, 0].map((v) => tierFor(v).points), [1, 2, 2, 3, 3, 5, 5, 8, 8]);
+  assert.equal(rating(1500).points, 8);
 });
 
 const pages = { query: { pages: {
@@ -34,7 +34,7 @@ test('no page is 0 views, but an outage is an error', async () => {
 test('points add up, including on a game saved before points existed', () => {
   const game = newGame(['A', 'B', 'C', 'D']);
   delete game.players[0].points;
-  layBrick(game, 1, { name: 'Tim Dwight', next: 'D', views: 2255, tier: 'Deep cut', points: 3 }, 1);
-  assert.equal(game.players[0].points, 3);
+  layBrick(game, 1, { name: 'Tim Dwight', next: 'D', views: 2255, tier: 'Deep cut', points: 5 }, 1);
+  assert.equal(game.players[0].points, 5);
   assert.equal(game.players[0].rarest.name, 'Tim Dwight');
 });

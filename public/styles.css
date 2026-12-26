@@ -59,6 +59,7 @@ details[open] summary { margin-bottom: 10px; }
 
 .chip { display: inline-block; margin: 4px 0 0 6px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; border: 1px solid var(--line); background: var(--bg); color: var(--soft); }
 .chip.solid { color: #9FD0FF; border-color: #4C7FAE; }
+.chip.rare { color: #9BE3A8; border-color: #4F9A62; }
 .chip.deep { color: #D9B6FF; border-color: #8A62B8; }
 .chip.gold { background: var(--gold); color: var(--bg); border-color: var(--text); }
 .reveal { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(10, 8, 5, .78); padding: 24px; }
@@ -68,6 +69,7 @@ details[open] summary { margin-bottom: 10px; }
 .reveal span { font-weight: 800; text-transform: uppercase; letter-spacing: 1px; }
 .reveal small { color: var(--soft); }
 .reveal.solid > div { border-color: #4C7FAE; }
+.reveal.rare > div { border-color: #4F9A62; }
 .reveal.deep > div { border-color: #8A62B8; }
 .reveal.gold > div { border-color: var(--gold); box-shadow: 0 0 40px rgba(242, 183, 5, .55); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } }
