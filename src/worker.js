@@ -1,4 +1,4 @@
-import { newGame, layBrick, addPoints, knockOut, expire, letterNeeded, LEAGUES } from './game.js';
+import { newGame, layBrick, addPoints, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials } from './names.js';
 import { lookupViews, rating } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
@@ -143,6 +143,13 @@ async function api(request, env, ctx, path) {
     const codes = names.map(newCode);
     await env.DB.batch(codes.map((code, i) => env.DB.prepare('INSERT INTO seats (player_id, code) VALUES (?, ?)').bind(i + 1, code)));
     return json({ code: codes[0] });
+  }
+
+  // The phone asks for the alert wording when a push arrives. Its private push address says whose phone it is.
+  if (path === '/api/alert' && request.method === 'POST') {
+    const sub = await env.DB.prepare('SELECT player_id FROM pushes WHERE endpoint = ?').bind(String(body.endpoint || '')).first();
+    const found = sub && (await load(env.DB));
+    return found && found.game.turn === sub.player_id ? json({ text: alertText(found.game) }) : fail('No alert', 404);
   }
 
   const code = (request.headers.get('Authorization') || '').replace(/^Bearer /, '').toUpperCase();

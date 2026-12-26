@@ -80,3 +80,18 @@ export function expire(game, now) {
   knockOut(game, 'timedOut', now);
   return true;
 }
+
+// The line under "It's your turn" in an alert.
+export function alertText(game) {
+  const name = (id) => player(game, id).name;
+  const { last, wall } = game;
+  const brick = wall[wall.length - 1];
+  const before = !last ? ''
+    : last.type === 'brick' ? `${name(last.by)} named ${brick.name}. `
+    : last.type === 'gaveUp' ? `${name(last.by)} gave up. `
+    : last.type === 'timedOut' ? `${name(last.by)} ran out of time. `
+    : `${name(last.by)} won the round. `;
+  const letter = letterNeeded(game);
+  const need = letter ? `You need ${'AEFHILMNORSX'.includes(letter) ? 'an' : 'a'} ${letter}.` : 'Name anyone.';
+  return `${before}${need}${game.deadline === null ? '' : ' 24 hours'}`;
+}

@@ -1,4 +1,4 @@
-// Web push with no message body: the phone's service worker shows "your turn".
+// Web push with no message body: the phone's service worker asks for the wording.
 // That keeps this to one signed request and no extra libraries.
 
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
