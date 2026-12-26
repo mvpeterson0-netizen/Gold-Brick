@@ -187,20 +187,30 @@ async function editBrick(brick, round) {
   render();
 }
 
+// Holding a finger still on a brick opens the change box. Scrolling or letting go early does nothing.
+function longPress(el, action) {
+  let timer, x, y;
+  const stop = () => clearTimeout(timer);
+  el.addEventListener('pointerdown', (e) => { stop(); x = e.clientX; y = e.clientY; timer = setTimeout(action, 600); });
+  el.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, stop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
 function brickView(brick, latest, round) {
   const space = brick.name.indexOf(' ');
   const first = brick.name.slice(0, space + 1);
   const rest = brick.name.slice(space + 1);
-  return h('div', { class: latest ? 'brick latest' : 'brick' },
+  const el = h('div', { class: ['brick', latest && 'latest', game.owner && 'holdable'].filter(Boolean).join(' ') },
     h('div', {},
       h('strong', {}, first, h('mark', {}, rest.slice(0, 1)), rest.slice(1)),
       h('small', {}, seasons(brick)),
       chip(brick),
       brick.edited ? h('small', { class: 'also' }, `Changed by ${game.players[0].name}`) : null,
       brick.more ? h('small', { class: 'also' }, `Same name: ${brick.also.map(seasons).join(', ')}${brick.more > brick.also.length ? '…' : ''}`) : null),
-    h('div', { class: 'who' },
-      h('small', {}, nameOf(brick.by)),
-      game.owner && h('button', { type: 'button', class: 'edit', 'aria-label': `Change ${brick.name}`, onclick: () => editBrick(brick, round) }, 'Edit')));
+    h('small', {}, nameOf(brick.by)));
+  if (game.owner) longPress(el, () => editBrick(brick, round));
+  return el;
 }
 
 function lastEvent() {
