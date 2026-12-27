@@ -234,11 +234,11 @@ function longPress(el, action) {
   return () => held; // lets a tap tell itself apart from the end of a long press
 }
 
-function brickView(brick, latest, round) {
+function brickView(brick, round) {
   const space = brick.name.indexOf(' ');
   const first = brick.name.slice(0, space + 1);
   const rest = brick.name.slice(space + 1);
-  const el = h('div', { class: ['brick', latest && 'latest', game.owner && 'holdable'].filter(Boolean).join(' '), role: 'button', tabindex: '0', onkeydown: (e) => { if (e.key === 'Enter') showPlayer(brick, round); } },
+  const el = h('div', { class: ['brick', brick.tier === 'Gold Brick' && 'gold', game.owner && 'holdable'].filter(Boolean).join(' '), role: 'button', tabindex: '0', onkeydown: (e) => { if (e.key === 'Enter') showPlayer(brick, round); } },
     h('div', {},
       h('strong', {}, first, h('mark', {}, rest.slice(0, 1)), rest.slice(1)),
       h('small', {}, seasons(brick)),
@@ -295,7 +295,7 @@ function pastScreen() {
     h('summary', {},
       h('b', {}, `Round ${r.round} · ${r.winner === game.me ? 'You' : game.players[r.winner - 1].name} won`),
       h('p', { class: 'note left' }, `${new Date(r.endedAt).toLocaleDateString()} · ${r.wall.length} ${r.wall.length === 1 ? 'brick' : 'bricks'}`)),
-    h('div', { class: 'wall' }, r.wall.map((b) => brickView(b, false, r.round)))));
+    h('div', { class: 'wall' }, r.wall.map((b) => brickView(b, r.round)))));
   return [header('PAST GAMES', go('home', 'Home')), ...list];
 }
 
@@ -410,14 +410,13 @@ async function enableAlerts() {
 }
 
 function gameScreen() {
-  const latest = game.wall.length - 1;
   return [
     header('GOLD BRICK', go('home', 'Home'), go('help', 'Rules')),
     h('div', { class: 'wall' },
       scoreboard(),
       lastEvent() && h('p', { class: 'note' }, lastEvent()),
       h('p', { class: 'note left' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
-      h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b, i) => brickView(b, i === latest, game.round)))),
+      h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b) => brickView(b, game.round)))),
     turnCard(),
   ];
 }

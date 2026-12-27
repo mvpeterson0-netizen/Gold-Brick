@@ -36,9 +36,9 @@ label { font-size: 13px; font-weight: 600; color: var(--soft); display: flex; fl
 .brick mark { background: none; color: var(--gold); }
 /* Stop the phone's own text selection from taking over a long press */
 .brick.holdable { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.brick.latest { background: var(--gold); color: var(--bg); }
-.brick.latest small { color: var(--bg); }
-.brick.latest mark { color: var(--bg); text-decoration: underline; text-underline-offset: 4px; }
+.brick.gold { background: var(--gold); color: var(--bg); }
+.brick.gold small { color: var(--bg); }
+.brick.gold mark { color: var(--bg); text-decoration: underline; text-underline-offset: 4px; }
 .card { background: var(--card); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .prompt { display: flex; align-items: center; gap: 14px; }
 .letter { width: 68px; height: 68px; flex-shrink: 0; border-radius: 10px; background: var(--gold); color: var(--bg); font-size: 42px; display: flex; align-items: center; justify-content: center; }
