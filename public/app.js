@@ -261,7 +261,7 @@ function lastEvent() {
 }
 
 const header = (title, ...buttons) => h('header', {}, h('h1', {}, title), h('div', {}, buttons));
-const go = (to, label) => h('button', { type: 'button', onclick: () => { screen = to; message = ''; render(); window.scrollTo(0, 0); } }, label);
+const go = (to, label) => h('button', { type: 'button', onclick: () => { screen = to; message = ''; render(); if (to !== 'game') window.scrollTo(0, 0); } }, label);
 
 async function openPast() {
   screen = 'past'; message = ''; past = null; render(); window.scrollTo(0, 0);
@@ -496,15 +496,30 @@ function helpScreen() {
   ];
 }
 
+// The wall opens on the newest brick. It only jumps again when a brick is added, so
+// someone scrolled up reading older ones isn't pulled away by the background refresh.
+let shownWall = null;
+function showNewest() {
+  const wall = `${game.round}:${game.wall.length}`;
+  if (wall === shownWall) return;
+  shownWall = wall;
+  window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
 function render() {
   if (!game) return;
   if (screen === 'home' && !seenHelp) screen = 'help';
   const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
-  if (screen === 'game') reveal();
+  if (screen === 'game') { showNewest(); reveal(); }
+  else shownWall = null;
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  shownWall = null; // coming back to the app counts as opening it again
+  refresh();
+});
 setInterval(() => { if (!document.hidden && code && game && !busy) refresh(); }, 15000);
 refresh();
