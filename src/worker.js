@@ -1,7 +1,8 @@
-import { newGame, ROUND_TURNS, layBrick, addPoints, retotal, knockOut, expire, settle, letterNeeded, alertText, LEAGUES } from './game.js';
+import { newGame, turnsFor, layBrick, addPoints, retotal, knockOut, expire, settle, letterNeeded, alertText, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials, spelledRight, preview } from './names.js';
 import { lookupViews, lookupAbout, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
+import { inPool, POOLS, TURN_CHOICES } from './pool.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const fail = (message, status = 400) => json({ error: message }, status);
@@ -73,7 +74,7 @@ async function view(env, game, me) {
     const { results } = await env.DB.prepare('SELECT player_id, code FROM seats ORDER BY player_id').all();
     invites = results.map((r) => ({ id: r.player_id, code: r.code }));
   }
-  return { ...game, roundTurns: ROUND_TURNS, me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
+  return { ...game, roundTurns: turnsFor(game), golfReady: !!(await env.DB.prepare('SELECT 1 FROM golf_active LIMIT 1').first()), me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
 }
 
 async function score(name, leagues) {
@@ -143,6 +144,18 @@ async function candidates(db, typed, initial, leagues) {
 }
 
 const match = async (db, typed, initial, leagues) => findPlayer(typed, await candidates(db, typed, initial, leagues));
+
+// Golfers with a PGA Tour event in the past year.
+async function activeGolfers(db) {
+  const since = new Date(Date.now() - 366 * 86400000).toISOString().slice(0, 10);
+  const { results } = await db.prepare('SELECT name FROM golf_active WHERE last_played >= ?').bind(since).all();
+  return new Set(results.map((r) => r.name));
+}
+
+async function usedEarlier(db, key) {
+  const { results } = await db.prepare('SELECT wall FROM rounds').all();
+  return results.some((r) => JSON.parse(r.wall).some((b) => b.key === key));
+}
 
 // Everything about a brick that comes from who was named.
 const identity = (hit, others) => ({
@@ -234,7 +247,12 @@ async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   const initial = need ? need.toLowerCase() : typed.first[0];
   // Checked against what was typed, so a near miss can't turn "Dan" into "Jan".
   if (typed.first[0] !== initial) return fail(`The first name has to start with ${need}.`);
-  const results = await candidates(env.DB, typed, initial, game.leagues);
+  const listed = await candidates(env.DB, typed, initial, game.leagues);
+  const golfers = game.pool && game.pool !== 'all' ? await activeGolfers(env.DB) : new Set();
+  const results = listed.filter((r) => inPool(r, game.pool, golfers));
+  // Only for a name typed correctly, so it gives nothing away.
+  const exact = (rows) => !findPlayer(typed, rows.filter((r) => spelledRight(typed, r))).problem;
+  if (exact(listed) && !exact(results)) return fail(`That player doesn't count. This round is ${game.pool} players only.`);
   // A correctly spelled name goes straight on. Anything else asks for the league, then a yes.
   // The league question comes even when nothing is close, so seeing it is no hint.
   let answer = findPlayer(typed, results.filter((r) => spelledRight(typed, r)));
@@ -253,6 +271,7 @@ async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   const hit = answer.match;
   const key = `${hit.first} ${hit.last}`;
   const onWall = game.wall.some((b) => b.key === key);
+  if (game.repeats === false && (await usedEarlier(env.DB, key))) return fail(`${hit.display} was used in an earlier round.`, 409);
   const rated = onWall ? {} : await score(hit.display, [hit.league, ...answer.others.map((o) => o.league)]);
   const out = await update(env, ctx, (g) => {
     if (expire(g, Date.now())) return 'Time ran out on that turn.';
@@ -321,11 +340,14 @@ async function api(request, env, ctx, path) {
       if (g.tally || g.turn !== me || g.round !== body.round) return "It's not your turn.";
       knockOut(g, 'gaveUp', Date.now());
     };
-  } else if (path === '/api/leagues') {
-    if (me !== 1) return fail('Only the game owner can change leagues.', 403);
-    const leagues = LEAGUES.filter((l) => Array.isArray(body.leagues) && body.leagues.includes(l));
+  } else if (path === '/api/next') {
+    if (me !== 1) return fail('Only the game owner can change settings.', 403);
+    let leagues = LEAGUES.filter((l) => Array.isArray(body.leagues) && body.leagues.includes(l));
+    const { pool, repeats, turns } = body;
+    if (!POOLS.includes(pool) || !TURN_CHOICES.includes(turns) || typeof repeats !== 'boolean') return fail('Bad settings');
+    if (pool !== 'all' && !(await env.DB.prepare('SELECT 1 FROM golf_active LIMIT 1').first())) leagues = leagues.filter((l) => l !== 'PGA');
     if (!leagues.length) return fail('Keep at least one league on.');
-    change = (g) => { g.leagues = leagues; };
+    change = (g) => { g.next = { leagues, pool, repeats, turns }; };
   } else if (path === '/api/push') {
     let url;
     try { url = new URL(body.endpoint); } catch { return fail('Bad subscription'); }

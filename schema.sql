@@ -10,3 +10,4 @@ CREATE TABLE IF NOT EXISTS players (
   y1 INTEGER, y2 INTEGER,
   PRIMARY KEY (fi, li, league, pid)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS golf_active (name TEXT PRIMARY KEY, last_played TEXT NOT NULL);

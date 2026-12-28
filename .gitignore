@@ -3,3 +3,4 @@ node_modules/
 players.sql
 __pycache__/
 players.log
+golf.sql

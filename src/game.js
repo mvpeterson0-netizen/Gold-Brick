@@ -79,6 +79,7 @@ export function knockOut(game, reason, now) {
   finishRound(game, alive[0], { loser: loser.id, reason }, now);
 }
 
+export const turnsFor = (game) => game.turns || ROUND_TURNS;
 const laid = (game, id) => game.wall.filter((b) => b.by === id);
 
 // Each player's numbers for the round on the wall.
@@ -107,7 +108,7 @@ function better(a, b) {
 // End the round on points once everyone still in has used their turns. A name still waiting
 // for its score holds the result (and the clock) until the score is in.
 export function settle(game, now) {
-  if (game.players.some((p) => !p.out && laid(game, p.id).length < ROUND_TURNS)) return false;
+  if (game.players.some((p) => !p.out && laid(game, p.id).length < turnsFor(game))) return false;
   if (game.wall.some((b) => b.points === undefined)) {
     game.tally = true;
     game.deadline = null;
@@ -124,12 +125,15 @@ function finishRound(game, winner, how, now) {
   const rows = roundRows(game);
   const rare = game.wall.filter((b) => b.views !== undefined).sort((a, b) => a.views - b.views)[0];
   game.summary = {
-    round: game.round, winner: winner.id, reason: how.reason, bricks: game.wall.length, at: now,
+    round: game.round, turns: turnsFor(game), winner: winner.id, reason: how.reason, bricks: game.wall.length, at: now,
     rows: rows.sort((a, b) => a.out - b.out || better(a, b)).map(({ views, ...row }) => row),
     rarest: rare ? { name: rare.name, by: rare.by, views: rare.views } : null,
   };
   game.done = game.wall; // the whole finished wall, for filing
   delete game.tally;
+  // Settings chosen during the round take over now.
+  if (game.next) Object.assign(game, game.next);
+  delete game.next;
   const played = game.wall.length > 0;
   game.players.forEach((p) => { p.out = false; });
   game.round += 1;

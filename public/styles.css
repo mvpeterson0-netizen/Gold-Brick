@@ -98,6 +98,8 @@ table.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabu
 .board thead th { font-size: 11px; color: var(--soft); padding-top: 0; }
 .board th:first-child { text-align: left; overflow-wrap: anywhere; }
 .board tbody tr:last-child > * { border-bottom: 0; }
+.seg { display: flex; gap: 6px; }
+.seg button { flex: 1; min-width: 0; padding: 0 4px; font-size: 14px; }
 .board td button { min-height: 40px; min-width: 38px; padding: 0 6px; }
 .picks > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .picks small { color: var(--soft); }

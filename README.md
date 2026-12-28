@@ -24,6 +24,7 @@ Turn alerts only work that way.
 - The round also ends once everyone still in has laid 15 bricks. Most points that round wins; a tie goes to the rarest pick.
 - The clock in the very first round starts after the first name.
 - Lesser-known players score more points (monthly Wikipedia views). Points decide a round that reaches the turn limit.
+- The owner sets the next round's leagues, players (everyone, active, retired), repeats and turns. Active means this season or last; for golf, a PGA Tour event in the past year.
 - A name can be used once per round. A wrong or unmatched name costs nothing but time.
 - Close spelling counts. The app never suggests names.
 
@@ -34,6 +35,7 @@ Turn alerts only work that way.
 | NFL | [nflverse](https://github.com/nflverse/nflverse-data) players file |
 | MLB | [Chadwick Baseball Bureau register](https://github.com/chadwickbureau/register), Open Data Commons Attribution License |
 | NBA | names from [nba_api](https://github.com/swar/nba_api), seasons from Wikidata |
+| Golf activity | ESPN's public scoreboard (unofficial), refreshed on each publish |
 | NHL, PGA | [Wikidata](https://www.wikidata.org) entries that have an NHL.com or PGA Tour ID |
 
 Seasons are first and last year, so gaps such as retirements don't show. Golfers show no years.

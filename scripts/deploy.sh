@@ -5,6 +5,13 @@ set -euo pipefail
 npx wrangler d1 execute gold-brick --remote --file schema.sql --yes
 npx wrangler deploy
 
+# Refreshed on every publish. A failure keeps the old list and doesn't stop the publish.
+if python3 scripts/golf_active.py; then
+  npx wrangler d1 execute gold-brick --remote --file golf.sql --yes
+else
+  echo "Golf activity list not refreshed."
+fi
+
 version=$(sha256sum scripts/build_players.py | cut -c1-16)
 loaded=$(npx wrangler d1 execute gold-brick --remote --json --command "SELECT value FROM settings WHERE key = 'players'" |
   node -e 'console.log(JSON.parse(require("fs").readFileSync(0))[0].results[0]?.value || "")')

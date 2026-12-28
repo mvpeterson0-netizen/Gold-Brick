@@ -57,7 +57,7 @@ async function refresh() {
     if (alertsFor !== code) syncAlerts();
     // Don't redraw over someone who is typing or ticking boxes.
     if (screen === 'board' && allTime) loadPast();
-    else if (screen !== 'leagues' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
+    else if (screen !== 'next' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
     else updateClock();
   } catch (error) {
     if (error.status === 401 || error.status === 404) { code = null; store.set(null); game = null; message = error.message; return start(); }
@@ -229,7 +229,7 @@ function summaryScreen() {
     h('div', { class: 'card winner' }, h('div', { class: 'cup' }, '🏆'), h('div', { class: 'big' }, winner), h('p', { class: 'note' }, how)),
     ...s.rows.map((r, i) => h('div', { class: 'card row' },
       h('div', {}, h('b', {}, `${i + 1}. ${nameOf(r.id)}`),
-        h('p', { class: 'note left' }, [`${r.turns} of ${game.roundTurns} turns`, r.out && 'out', r.avgViews !== null && `${r.avgViews.toLocaleString()} avg views`].filter(Boolean).join(' · '))),
+        h('p', { class: 'note left' }, [`${r.turns} of ${s.turns || game.roundTurns} turns`, r.out && 'out', r.avgViews !== null && `${r.avgViews.toLocaleString()} avg views`].filter(Boolean).join(' · '))),
       h('b', { class: 'score' }, String(r.points)))),
     s.rarest && h('div', { class: 'card' }, h('p', { class: 'note left' }, `Rarest pick: ${s.rarest.name} (${nameOf(s.rarest.by)}) · ${s.rarest.views.toLocaleString()} views`)),
     h('button', { type: 'button', class: 'primary', onclick: () => closeSummary('game') }, `Start round ${game.round}`),
@@ -369,7 +369,7 @@ function homeScreen() {
       enter),
     h('button', { type: 'button', onclick: openPast }, 'Past games'),
     go('records', 'Group results'),
-    go('leagues', 'Leagues'),
+    h('button', { type: 'button', onclick: openNext }, 'Next round'),
     game.owner && go('owner', 'Player codes'),
   ];
 }
@@ -447,7 +447,7 @@ function turnCard() {
       if (confirm('Give up? You are out until the next round.')) act('/api/giveup', { round: game.round });
     } }, 'Give up'),
     message && h('p', { class: 'error', role: 'alert' }, message),
-    h('p', { class: 'note' }, `${game.leagues.join(', ')} only. No suggestions or hints.`));
+    h('p', { class: 'note' }, `${rulesLine()}. No suggestions or hints.`));
 }
 
 async function saveAlerts(subscription) {
@@ -520,18 +520,38 @@ function recordsScreen() {
   ];
 }
 
-function leaguesScreen() {
-  const boxes = ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'].map((league) => ({ league, el: h('input', { type: 'checkbox', checked: game.leagues.includes(league), disabled: !game.owner }) }));
+// The settings for the round after this one. They take over when the current round ends.
+let nextDraft = null;
+const settingsOf = (s) => ({ leagues: [...s.leagues], pool: s.pool || 'all', repeats: s.repeats !== false, turns: s.turns || 15 });
+function openNext() {
+  screen = 'next'; message = ''; nextDraft = settingsOf(game.next || game); render(); window.scrollTo(0, 0);
+}
+
+function nextScreen() {
+  const d = game.owner ? nextDraft : settingsOf(game.next || game);
+  const golfOff = d.pool !== 'all' && !game.golfReady;
+  const seg = (title, options, isOn, pick, note) => h('div', { class: 'card' }, h('b', {}, title),
+    h('div', { class: 'seg' }, options.map(([value, label]) => h('button', { type: 'button', class: isOn(value) && 'on', 'aria-pressed': String(isOn(value)),
+      disabled: !game.owner || (value === 'PGA' && golfOff), onclick: () => { pick(value); render(); } }, label))),
+    note && h('p', { class: 'note left' }, note));
   return [
-    header('LEAGUES', go('home', 'Home')),
-    h('p', { class: 'note left' }, game.owner ? 'Names count only from the leagues turned on.' : 'Only the game owner can change this.'),
-    ...boxes.map((b) => h('label', { class: 'check' }, b.league, b.el)),
+    header('NEXT ROUND', go('home', 'Home')),
+    h('p', { class: 'note left' }, `Starts when round ${game.round} ends. The current round does not change.${game.owner ? '' : ' Only the game owner can change these.'}`),
+    seg('Leagues', ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'].map((l) => [l, l]), (l) => d.leagues.includes(l) && !(l === 'PGA' && golfOff),
+      (l) => { d.leagues = d.leagues.includes(l) ? d.leagues.filter((x) => x !== l) : [...d.leagues, l]; },
+      golfOff && 'PGA is off: the golf activity list has not loaded.'),
+    seg('Players', [['all', 'Everyone'], ['active', 'Active only'], ['retired', 'Retired only']], (v) => d.pool === v, (v) => { d.pool = v; }),
+    seg('Repeats from earlier rounds', [[true, 'Allowed'], [false, 'Not allowed']], (v) => d.repeats === v, (v) => { d.repeats = v; }, 'No repeats within a round, either way.'),
+    seg('Turns each', [[10, '10'], [15, '15'], [20, '20']], (v) => d.turns === v, (v) => { d.turns = v; }),
     game.owner && h('button', { type: 'button', class: 'primary', onclick: async () => {
-      if (await act('/api/leagues', { leagues: boxes.filter((b) => b.el.checked).map((b) => b.league) })) { screen = 'home'; render(); }
-    } }, 'Save leagues'),
+      if (await act('/api/next', d)) { screen = 'home'; render(); }
+    } }, `Save for round ${game.round + 1}`),
     message && h('p', { class: 'error' }, message),
   ];
 }
+
+// "NFL, MLB, NBA · active players · no repeats from earlier rounds"
+const rulesLine = () => [game.leagues.join(', '), game.pool && game.pool !== 'all' && `${game.pool} players only`, game.repeats === false && 'no repeats from earlier rounds'].filter(Boolean).join(' · ');
 
 function ownerScreen() {
   return [
@@ -568,7 +588,7 @@ function helpScreen() {
       'No repeats in the same round.',
       'Tap any brick to read about that player.',
       'A name that does not match costs you nothing. Try again before time runs out.',
-      `Leagues that count right now: ${game.leagues.join(', ')}.`,
+      `Counting this round: ${rulesLine()}.`,
       'No hints or suggestions.'),
     section('Points',
       'Lesser-known players score more: Star 1, Solid 2, Rare 3, Deep cut 5, Gold Brick 8.',
@@ -600,7 +620,7 @@ function render() {
   if (screen === 'home' && !seenHelp) screen = 'help';
   if ((screen === 'home' || screen === 'game') && game.summary && game.summary.round > seenRound) screen = 'summary';
   else if (screen === 'summary' && !game.summary) screen = 'home';
-  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen, board: boardScreen, summary: summaryScreen };
+  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, next: nextScreen, owner: ownerScreen, help: helpScreen, board: boardScreen, summary: summaryScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
   if (screen === 'game') { showNewest(); reveal(); }
   else shownWall = null;
