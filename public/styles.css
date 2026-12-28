@@ -89,3 +89,22 @@ details[open] summary { margin-bottom: 10px; }
 .about a { display: inline-block; padding: 10px 0; color: var(--gold); font-weight: 700; }
 .ask { display: block; font-size: 19px; text-align: center; }
 .ask span { display: block; font-size: 30px; color: var(--gold); }
+.scoreboard .panel { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.scoreboard button.expand { color: var(--gold); font-weight: 800; align-self: stretch; }
+.toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+button.on { background: var(--gold); color: var(--bg); border-color: var(--gold); }
+table.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 15px; }
+.board th, .board td { text-align: right; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+.board thead th { font-size: 11px; color: var(--soft); padding-top: 0; }
+.board th:first-child { text-align: left; overflow-wrap: anywhere; }
+.board tbody tr:last-child > * { border-bottom: 0; }
+.board td button { min-height: 40px; min-width: 38px; padding: 0 6px; }
+.picks > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.picks small { color: var(--soft); }
+.winner { text-align: center; border: 3px solid var(--gold); }
+.winner .big { font-size: 30px; color: var(--gold); }
+.cup { font-size: 44px; }
+.score { font-size: 24px; }
+.scoreboard .panel { gap: 0; border: 1px solid var(--gold); border-radius: 12px; background: rgba(23, 19, 13, .93); box-shadow: 0 6px 18px rgba(0, 0, 0, .55); }
+.scoreboard .panel button { border: 0; background: transparent; box-shadow: none; }
+.scoreboard .panel button.expand { color: var(--gold); border-top: 1px solid var(--line); border-radius: 0; }

@@ -56,7 +56,8 @@ async function refresh() {
     accept(await call('/api/state'));
     if (alertsFor !== code) syncAlerts();
     // Don't redraw over someone who is typing or ticking boxes.
-    if (screen !== 'leagues' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
+    if (screen === 'board' && allTime) loadPast();
+    else if (screen !== 'leagues' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
     else updateClock();
   } catch (error) {
     if (error.status === 401 || error.status === 404) { code = null; store.set(null); game = null; message = error.message; return start(); }
@@ -115,6 +116,7 @@ function setupScreen() {
 const nameOf = (id) => (id === game.me ? 'You' : game.players[id - 1].name);
 
 function timeLeft() {
+  if (game.tally) return 'Waiting on the last scores';
   if (game.deadline === null) return 'No clock until the first name';
   const ms = Math.max(0, game.deadline - (Date.now() + skew));
   return `${Math.floor(ms / 3600000)}h ${Math.floor((ms % 3600000) / 60000)}m left to play`;
@@ -134,20 +136,105 @@ function chip(brick) {
   return h('span', { class: `chip ${TIER_CLASS[brick.tier]}` }, `${brick.tier} +${brick.points}`);
 }
 
-// Scoreboard that floats over the top right of the wall. Tap it to shrink it out of the way.
+// One player's numbers across a list of bricks.
+function tally(bricks, id) {
+  const mine = bricks.filter((b) => b.by === id);
+  const scored = mine.filter((b) => b.points !== undefined);
+  const points = scored.reduce((sum, b) => sum + b.points, 0);
+  const views = scored.reduce((sum, b) => sum + (b.views || 0), 0);
+  return { mine, rated: scored.length, points, views };
+}
+const turnsBy = (id) => game.wall.filter((b) => b.by === id).length;
+
+// Scoreboard for this round that floats over the top right of the wall. Tap it to shrink it out of the way.
 let boardSmall = false;
 function scoreboard() {
-  const ranked = [...game.players].sort((x, y) => (y.points || 0) - (x.points || 0));
-  const top = ranked[0].points || 0;
+  const ranked = game.players.map((p) => ({ ...p, ...tally(game.wall, p.id) })).sort((x, y) => y.points - x.points);
+  const top = ranked[0].points;
   const rows = ranked.map((p) => h('tr', { class: [p.id === game.turn && 'turn', p.out && 'out'].filter(Boolean).join(' ') },
-    h('th', { scope: 'row' }, top > 0 && (p.points || 0) === top ? '👑 ' : '', p.id === game.me ? 'You' : p.name),
-    h('td', {}, String(p.points || 0)),
+    h('th', { scope: 'row' }, top > 0 && p.points === top ? '👑 ' : '', nameOf(p.id)),
+    h('td', {}, String(p.points)),
     h('td', {}, p.rated ? (p.points / p.rated).toFixed(1) : '–')));
   return h('div', { class: 'scoreboard' },
-    h('button', { type: 'button', 'aria-expanded': String(!boardSmall), onclick: () => { boardSmall = !boardSmall; render(); } },
-      boardSmall ? '🏆 Scores' : h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, '🏆'), h('th', {}, 'Total'), h('th', {}, 'Avg'))),
-        h('tbody', {}, rows))));
+    h('div', { class: 'panel' },
+      h('button', { type: 'button', 'aria-expanded': String(!boardSmall), onclick: () => { boardSmall = !boardSmall; render(); } },
+        boardSmall ? '🏆 Scores' : h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, '🏆'), h('th', {}, 'Total'), h('th', {}, 'Avg'))),
+          h('tbody', {}, rows))),
+      !boardSmall && h('button', { type: 'button', class: 'expand', onclick: openBoard }, 'Expand ⤢')));
+}
+
+let allTime = false;
+let boardPick = null; // the league count that was tapped
+async function loadPast() {
+  try { past = (await call('/api/history')).rounds; } catch (error) { message = error.message; }
+  render();
+}
+function openBoard() {
+  screen = 'board'; allTime = false; boardPick = null; past = null; message = ''; render(); window.scrollTo(0, 0);
+  loadPast();
+}
+
+const short = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}K` : String(v));
+const table = (heads, rows) => h('div', { class: 'card' }, h('table', { class: 'board' },
+  h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
+
+function boardScreen() {
+  const toggle = (value, label) => h('button', { type: 'button', class: allTime === value && 'on', onclick: () => { allTime = value; boardPick = null; render(); } }, label);
+  const top = [header('LEADERBOARD', go('game', 'Close')), h('div', { class: 'toggle' }, toggle(false, 'This round'), toggle(true, 'All time'))];
+  if (allTime && !past) return [...top, h('p', { class: 'note' }, message || 'Loading…')];
+  const bricks = allTime ? [...past.flatMap((r) => r.wall), ...game.wall] : game.wall;
+  const ranked = game.players.map((p) => ({ id: p.id, ...tally(bricks, p.id) })).sort((x, y) => y.points - x.points);
+  const leagues = ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'].filter((l) => game.leagues.includes(l) || bricks.some((b) => b.league === l));
+  const count = (p, league) => {
+    const n = p.mine.filter((b) => b.league === league).length;
+    const on = boardPick?.id === p.id && boardPick.league === league;
+    return h('td', {}, h('button', { type: 'button', class: on && 'on', disabled: !n, 'aria-label': `${nameOf(p.id)}, ${league}: ${n}`,
+      onclick: () => { boardPick = on ? null : { id: p.id, league }; render(); } }, String(n)));
+  };
+  const picked = boardPick && ranked.find((p) => p.id === boardPick.id).mine.filter((b) => b.league === boardPick.league);
+  return [
+    ...top,
+    table(['', 'Points', 'Avg', 'Views', 'Avg views'], ranked.map((p) => h('tr', {},
+      h('th', { scope: 'row' }, nameOf(p.id)),
+      h('td', {}, h('b', {}, String(p.points))),
+      h('td', {}, p.rated ? (p.points / p.rated).toFixed(1) : '–'),
+      h('td', {}, p.rated ? short(p.views) : '–'),
+      h('td', {}, p.rated ? short(Math.round(p.views / p.rated)) : '–')))),
+    table(['Names by league', ...leagues], ranked.map((p) => h('tr', {}, h('th', { scope: 'row' }, nameOf(p.id)), leagues.map((l) => count(p, l))))),
+    picked ? h('div', { class: 'card picks' }, h('b', {}, `${nameOf(boardPick.id)} · ${boardPick.league}`),
+      picked.map((b) => h('div', {}, h('span', {}, b.name, b.views === undefined ? null : h('small', {}, ` · ${short(b.views)}`)), chip(b))))
+      : h('p', { class: 'note' }, 'Tap a league number to see the names'),
+    message && h('p', { class: 'error' }, message),
+  ];
+}
+
+// The result of the round that just ended, shown once on each phone.
+const ROUND_KEY = 'gb-seen-round';
+let seenRound = (() => { try { return Number(localStorage.getItem(ROUND_KEY)) || 0; } catch { return 0; } })();
+function closeSummary(to) {
+  seenRound = game.summary.round;
+  try { localStorage.setItem(ROUND_KEY, String(seenRound)); } catch { /* private mode */ }
+  screen = to;
+  if (to === 'past') { openRound = seenRound; openPast(); return; }
+  render(); window.scrollTo(0, 0);
+}
+
+function summaryScreen() {
+  const s = game.summary;
+  const winner = s.winner === game.me ? 'You win' : `${nameOf(s.winner)} wins`;
+  const how = s.reason === 'points' ? `${s.rows.find((r) => r.id === s.winner).points} points · ${s.bricks} bricks laid` : `Last one standing · ${s.bricks} bricks laid`;
+  return [
+    header(`ROUND ${s.round} OVER`),
+    h('div', { class: 'card winner' }, h('div', { class: 'cup' }, '🏆'), h('div', { class: 'big' }, winner), h('p', { class: 'note' }, how)),
+    ...s.rows.map((r, i) => h('div', { class: 'card row' },
+      h('div', {}, h('b', {}, `${i + 1}. ${nameOf(r.id)}`),
+        h('p', { class: 'note left' }, [`${r.turns} of ${game.roundTurns} turns`, r.out && 'out', r.avgViews !== null && `${r.avgViews.toLocaleString()} avg views`].filter(Boolean).join(' · '))),
+      h('b', { class: 'score' }, String(r.points)))),
+    s.rarest && h('div', { class: 'card' }, h('p', { class: 'note left' }, `Rarest pick: ${s.rarest.name} (${nameOf(s.rarest.by)}) · ${s.rarest.views.toLocaleString()} views`)),
+    h('button', { type: 'button', class: 'primary', onclick: () => closeSummary('game') }, `Start round ${game.round}`),
+    h('button', { type: 'button', onclick: () => closeSummary('past') }, 'See the full wall'),
+  ];
 }
 
 // A short pop-up the first time this phone sees a newly scored brick.
@@ -270,14 +357,14 @@ async function openPast() {
 }
 
 function homeScreen() {
-  const mine = game.turn === game.me;
+  const mine = game.turn === game.me && !game.tally;
   const enter = go('game', 'Enter game');
   enter.className = 'primary';
   return [
     header('GOLD BRICK', go('help', 'Rules'), go('settings', 'Settings')),
     h('div', { class: 'card' },
       h('b', {}, `Active game · Round ${game.round}`),
-      h('p', { class: 'note left' }, `${mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
+      h('p', { class: 'note left' }, `${game.tally ? 'Adding up the round' : mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
       h('div', { class: 'clock' }, timeLeft()),
       enter),
     h('button', { type: 'button', onclick: openPast }, 'Past games'),
@@ -336,7 +423,7 @@ function pickSteps() {
 }
 
 function turnCard() {
-  const mine = game.turn === game.me;
+  const mine = game.turn === game.me && !game.tally;
   const need = game.letter;
   const input = h('input', { type: 'text', id: 'guess', placeholder: 'First and last name', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'send', oninput: (e) => { draft = e.target.value; } });
   input.value = draft;
@@ -345,7 +432,7 @@ function turnCard() {
     h('div', { class: 'prompt' },
       h('div', { class: 'letter big' }, need || '★'),
       h('div', {},
-        h('b', {}, mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`),
+        h('b', {}, game.tally ? 'Adding up the round' : `${mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${Math.min(turnsBy(game.turn) + 1, game.roundTurns)} of ${game.roundTurns}`),
         h('div', { class: 'clock' }, timeLeft()),
         h('p', { class: 'note left' }, need ? `First name starts with ${need}` : 'Any player to start the wall'))),
     pick && pickSteps(),
@@ -487,11 +574,13 @@ function helpScreen() {
       'Lesser-known players score more: Star 1, Solid 2, Rare 3, Deep cut 5, Gold Brick 8.',
       'Based on monthly Wikipedia page views over the past year.',
       'Players who share a name score as the best known one.',
-      'Points do not change who wins a round.'),
+      'A score is added up fresh each round.'),
     section('Winning',
       'Give up or run out of time and you are out for the round.',
       'The next player has to answer the same letter.',
-      'The last player standing wins. Then a new wall starts.'),
+      `The round ends when one player is left, or when everyone still in has had ${game.roundTurns} turns.`,
+      'At the turn limit, the most points that round wins. A tie goes to the rarest pick.',
+      'Then a new wall starts.'),
     h('button', { type: 'button', class: 'primary', onclick: closeHelp }, seenHelp ? 'Back to home' : 'Got it'),
   ];
 }
@@ -509,7 +598,9 @@ function showNewest() {
 function render() {
   if (!game) return;
   if (screen === 'home' && !seenHelp) screen = 'help';
-  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen };
+  if ((screen === 'home' || screen === 'game') && game.summary && game.summary.round > seenRound) screen = 'summary';
+  else if (screen === 'summary' && !game.summary) screen = 'home';
+  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, leagues: leaguesScreen, owner: ownerScreen, help: helpScreen, board: boardScreen, summary: summaryScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
   if (screen === 'game') { showNewest(); reveal(); }
   else shownWall = null;

@@ -1,6 +1,8 @@
 // The rules. Pure functions on a plain object, so they can be tested without a server.
 
 export const TURN_MS = 24 * 60 * 60 * 1000;
+// A round also ends once everyone still in has laid this many bricks.
+export const ROUND_TURNS = 15;
 export const LEAGUES = ['NFL', 'MLB', 'NBA', 'PGA', 'NHL'];
 export const DEFAULT_LEAGUES = ['NFL', 'MLB', 'NBA'];
 
@@ -40,6 +42,7 @@ export function layBrick(game, playerId, brick, now) {
   game.last = { type: 'brick', by: playerId, at: now };
   game.turn = nextAlive(game, playerId);
   game.deadline = now + TURN_MS;
+  settle(game, now);
 }
 
 // Add a scored brick to its owner's totals. Games saved before points existed have none yet.
@@ -70,11 +73,63 @@ export function knockOut(game, reason, now) {
   if (alive.length > 1) {
     game.turn = nextAlive(game, loser.id);
     game.deadline = now + TURN_MS;
+    settle(game, now);
     return;
   }
-  const winner = alive[0];
+  finishRound(game, alive[0], { loser: loser.id, reason }, now);
+}
+
+const laid = (game, id) => game.wall.filter((b) => b.by === id);
+
+// Each player's numbers for the round on the wall.
+function roundRows(game) {
+  return game.players.map((p) => {
+    const bricks = laid(game, p.id);
+    const views = bricks.filter((b) => b.views !== undefined).map((b) => b.views);
+    return {
+      id: p.id, out: p.out, turns: bricks.length,
+      points: bricks.reduce((sum, b) => sum + (b.points || 0), 0),
+      avgViews: views.length ? Math.round(views.reduce((a, b) => a + b, 0) / views.length) : null,
+      views: views.sort((a, b) => a - b),
+    };
+  });
+}
+
+// Most points first; a tie goes to the rarest pick, then the next rarest.
+function better(a, b) {
+  if (a.points !== b.points) return b.points - a.points;
+  for (let i = 0; i < Math.min(a.views.length, b.views.length); i++) {
+    if (a.views[i] !== b.views[i]) return a.views[i] - b.views[i];
+  }
+  return 0;
+}
+
+// End the round on points once everyone still in has used their turns. A name still waiting
+// for its score holds the result (and the clock) until the score is in.
+export function settle(game, now) {
+  if (game.players.some((p) => !p.out && laid(game, p.id).length < ROUND_TURNS)) return false;
+  if (game.wall.some((b) => b.points === undefined)) {
+    game.tally = true;
+    game.deadline = null;
+    return false;
+  }
+  const [top] = roundRows(game).filter((r) => !r.out).sort(better);
+  finishRound(game, player(game, top.id), { reason: 'points' }, now);
+  return true;
+}
+
+function finishRound(game, winner, how, now) {
   winner.wins += 1;
-  game.last = { type: 'won', by: winner.id, loser: loser.id, reason, bricks: game.wall.length, at: now };
+  game.last = { type: 'won', by: winner.id, ...how, bricks: game.wall.length, at: now };
+  const rows = roundRows(game);
+  const rare = game.wall.filter((b) => b.views !== undefined).sort((a, b) => a.views - b.views)[0];
+  game.summary = {
+    round: game.round, winner: winner.id, reason: how.reason, bricks: game.wall.length, at: now,
+    rows: rows.sort((a, b) => a.out - b.out || better(a, b)).map(({ views, ...row }) => row),
+    rarest: rare ? { name: rare.name, by: rare.by, views: rare.views } : null,
+  };
+  game.done = game.wall; // the whole finished wall, for filing
+  delete game.tally;
   const played = game.wall.length > 0;
   game.players.forEach((p) => { p.out = false; });
   game.round += 1;

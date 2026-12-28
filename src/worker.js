@@ -1,4 +1,4 @@
-import { newGame, layBrick, addPoints, retotal, knockOut, expire, letterNeeded, alertText, LEAGUES } from './game.js';
+import { newGame, ROUND_TURNS, layBrick, addPoints, retotal, knockOut, expire, settle, letterNeeded, alertText, LEAGUES } from './game.js';
 import { splitName, findPlayer, lastInitials, spelledRight, preview } from './names.js';
 import { lookupViews, lookupAbout, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
@@ -22,17 +22,19 @@ async function update(env, ctx, change) {
     if (!found) return { error: 'No game yet', status: 404 };
     const { game, version } = found;
     const turnBefore = `${game.round}:${game.turn}:${game.wall.length}`;
-    const roundBefore = { number: game.round, wall: [...game.wall] };
+    const roundBefore = game.round;
     const refused = change(game);
     if (refused) return { error: refused, status: 409, game };
+    const finished = game.done; // includes the brick that ended the round
+    delete game.done;
     const saved = await env.DB.prepare('UPDATE game SET state = ?, version = version + 1 WHERE id = 1 AND version = ?')
       .bind(JSON.stringify(game), version).run();
     if (!saved.meta.changes) continue;
-    if (game.round !== roundBefore.number) {
+    if (game.round !== roundBefore) {
       await env.DB.prepare('INSERT OR REPLACE INTO rounds (round, ended_at, winner, wall) VALUES (?, ?, ?, ?)')
-        .bind(roundBefore.number, Date.now(), game.last.by, JSON.stringify(roundBefore.wall)).run();
+        .bind(roundBefore, Date.now(), game.last.by, JSON.stringify(finished)).run();
     }
-    if (`${game.round}:${game.turn}:${game.wall.length}` !== turnBefore) ctx.waitUntil(notify(env, game.turn));
+    if (!game.tally && `${game.round}:${game.turn}:${game.wall.length}` !== turnBefore) ctx.waitUntil(notify(env, game.turn));
     return { game };
   }
   return { error: 'The game was busy. Try again.', status: 503 };
@@ -71,7 +73,7 @@ async function view(env, game, me) {
     const { results } = await env.DB.prepare('SELECT player_id, code FROM seats ORDER BY player_id').all();
     invites = results.map((r) => ({ id: r.player_id, code: r.code }));
   }
-  return { ...game, me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
+  return { ...game, roundTurns: ROUND_TURNS, me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
 }
 
 async function score(name, leagues) {
@@ -95,6 +97,7 @@ async function scorePending(env, ctx, key) {
     const same = g.wall.find((b) => b.key === brick.key && b.points === undefined);
     if (!same) return 'nothing to do';
     addPoints(g, Object.assign(same, rated));
+    settle(g, Date.now());
   });
 }
 
@@ -191,6 +194,7 @@ export async function rename(env, ctx, { round, at, name, force }) {
       g.wall[n] = swap(g.wall[n]);
     }
     retotal(g, [...past.flatMap((r) => r.wall), ...g.wall]);
+    if (g.tally) settle(g, Date.now());
   });
   if (out.error) return fail(out.error, out.status);
   if (!current) {
@@ -224,6 +228,7 @@ async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   if (!typed) return fail('Type a first and last name.');
   const found = await load(env.DB);
   const { game } = found;
+  if (game.tally) return fail('The round is over. Adding up the points.', 409);
   if (game.turn !== me) return fail("It's not your turn.", 409);
   const need = letterNeeded(game);
   const initial = need ? need.toLowerCase() : typed.first[0];
@@ -251,7 +256,7 @@ async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   const rated = onWall ? {} : await score(hit.display, [hit.league, ...answer.others.map((o) => o.league)]);
   const out = await update(env, ctx, (g) => {
     if (expire(g, Date.now())) return 'Time ran out on that turn.';
-    if (g.turn !== me || letterNeeded(g) !== need) return 'The game moved on. Look again.';
+    if (g.tally || g.turn !== me || letterNeeded(g) !== need) return 'The game moved on. Look again.';
     if (g.wall.some((b) => b.key === key)) return `${hit.display} is already on the wall.`;
     layBrick(g, me, { ...identity(hit, answer.others), ...rated }, Date.now());
   });
@@ -303,7 +308,7 @@ async function api(request, env, ctx, path) {
     const { results } = await env.DB.prepare('SELECT round, ended_at, winner, wall FROM rounds ORDER BY round DESC LIMIT 100').all();
     return json({ rounds: results.map((r) => ({
       round: r.round, endedAt: r.ended_at, winner: r.winner,
-      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by, at, edited, tier, points }) => ({ name, next, league, y1, y2, by, at, edited, tier, points })),
+      wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by, at, edited, tier, points, views }) => ({ name, next, league, y1, y2, by, at, edited, tier, points, views })),
     })) });
   }
   if (request.method !== 'POST') return fail('Not found', 404);
@@ -313,7 +318,7 @@ async function api(request, env, ctx, path) {
   let change;
   if (path === '/api/giveup') {
     change = (g) => {
-      if (g.turn !== me || g.round !== body.round) return "It's not your turn.";
+      if (g.tally || g.turn !== me || g.round !== body.round) return "It's not your turn.";
       knockOut(g, 'gaveUp', Date.now());
     };
   } else if (path === '/api/leagues') {
