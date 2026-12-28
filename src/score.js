@@ -6,7 +6,7 @@ import { parseTeams } from './teams.js';
 export const TIERS = [
   { name: 'Star', min: 50000, points: 1 },
   { name: 'Solid', min: 20000, points: 2 },
-  { name: 'Rare', min: 8000, points: 3 },
+  { name: 'Rare', min: 5001, points: 3 },
   { name: 'Deep cut', min: 500, points: 5 },
   { name: 'Gold Brick', min: 0, points: 8 },
 ];
@@ -97,7 +97,7 @@ export async function lookupAbout(name, leagues, { now = Date.now(), fetcher = (
 }
 
 // Raise this when the tiers change, so names already scored are moved to the new scale.
-export const SCALE = 2;
+export const SCALE = 3;
 
 export function rating(views) {
   const tier = tierFor(views);
