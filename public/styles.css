@@ -94,12 +94,13 @@ details[open] summary { margin-bottom: 10px; }
 .toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 button.on { background: var(--gold); color: var(--bg); border-color: var(--gold); }
 table.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 15px; }
-.board th, .board td { text-align: right; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+.board th, .board td { text-align: right; padding: 9px 3px; border-bottom: 1px solid var(--line); }
 .board thead th { font-size: 11px; color: var(--soft); padding-top: 0; }
 .board th:first-child { text-align: left; overflow-wrap: anywhere; }
 .board tbody tr:last-child > * { border-bottom: 0; }
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; min-width: 0; padding: 0 4px; font-size: 14px; }
+.board b.golds { display: inline-block; min-width: 28px; padding: 1px 6px; border-radius: 4px; background: var(--gold); color: var(--bg); text-align: center; }
 .board td button { min-height: 40px; min-width: 38px; padding: 0 6px; }
 .picks > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .picks small { color: var(--soft); }

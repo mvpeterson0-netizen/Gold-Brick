@@ -146,7 +146,8 @@ function tally(bricks, id) {
   const scored = mine.filter((b) => b.points !== undefined);
   const points = scored.reduce((sum, b) => sum + b.points, 0);
   const views = scored.reduce((sum, b) => sum + (b.views || 0), 0);
-  return { mine, rated: scored.length, points, views };
+  const golds = scored.filter((b) => b.tier === 'Gold Brick').length;
+  return { mine, rated: scored.length, points, views, golds };
 }
 const turnsBy = (id) => game.wall.filter((b) => b.by === id).length;
 
@@ -199,9 +200,10 @@ function boardScreen() {
   const picked = boardPick && ranked.find((p) => p.id === boardPick.id).mine.filter((b) => b.league === boardPick.league);
   return [
     ...top,
-    table(['', 'Points', 'Avg', 'Views', 'Avg views'], ranked.map((p) => h('tr', {},
+    table(['', 'Points', 'Gold', 'Avg', 'Views', 'Avg views'], ranked.map((p) => h('tr', {},
       h('th', { scope: 'row' }, nameOf(p.id)),
       h('td', {}, h('b', {}, String(p.points))),
+      h('td', {}, h('b', { class: p.golds && 'golds' }, String(p.golds))),
       h('td', {}, p.rated ? (p.points / p.rated).toFixed(1) : '–'),
       h('td', {}, p.rated ? short(p.views) : '–'),
       h('td', {}, p.rated ? short(Math.round(p.views / p.rated)) : '–')))),
