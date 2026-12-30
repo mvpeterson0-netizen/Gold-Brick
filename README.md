@@ -38,7 +38,10 @@ Turn alerts only work that way.
 | MLB | [Chadwick Baseball Bureau register](https://github.com/chadwickbureau/register), Open Data Commons Attribution License |
 | NBA | names from [nba_api](https://github.com/swar/nba_api), seasons from Wikidata |
 | Golf activity | ESPN's public scoreboard (unofficial), refreshed on each publish |
-| NHL, PGA | [Wikidata](https://www.wikidata.org) entries that have an NHL.com or PGA Tour ID |
+| NHL | NHL.com career regular season records |
+| PGA | [Wikidata](https://www.wikidata.org) entries that have a PGA Tour ID |
+
+Except in golf, players need a regular season appearance. NFL careers that began before 1999 can't be checked and are all listed.
 
 Seasons are first and last year, so gaps such as retirements don't show. Golfers show no years.
 Check each source's terms before using this for more than a private game.

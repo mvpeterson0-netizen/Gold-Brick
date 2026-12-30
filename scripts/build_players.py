@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Download player lists and write players.sql.
 
-NFL  nflverse players file           MLB  Chadwick Baseball Bureau register
-NBA  names from nba_api, years from Wikidata
-NHL, PGA  Wikidata
+Only players who appeared in a regular season game, as far as each source shows.
+
+NFL  nflverse players file; rookies of 1999 on need a recorded appearance
+MLB  Chadwick Baseball Bureau register
+NBA  names from nba_api, years from Wikidata, minus NBA.com's never-played flag
+NHL  NHL.com career regular season records
+PGA  Wikidata (not yet limited to golfers who have played)
 """
 import csv, io, json, re, sys, time, unicodedata, urllib.parse, urllib.request
 from datetime import date
@@ -72,11 +76,38 @@ def year(value):
         return None
 
 
+NFLVERSE = "https://github.com/nflverse/nflverse-data/releases/download/"
+# Weekly stats start here, so earlier careers can't be checked and are all kept.
+NFL_CHECKED_FROM = 1999
+
+
+def nflverse(path):
+    return csv.DictReader(io.StringIO(get(NFLVERSE + path)))
+
+
+def nfl_appearances():
+    """gsis and PFR ids with a regular season appearance in stats, snap counts or draft records."""
+    gsis, pfr = set(), set()
+    # The newest season's files don't exist until its games do.
+    season = date.today().year - (0 if date.today().month >= 10 else 1)
+    for y in range(NFL_CHECKED_FROM, season + 1):
+        gsis.update(r["player_id"] for r in nflverse(f"stats_player/stats_player_reg_{y}.csv"))
+        if y >= 2012:
+            pfr.update(r["pfr_player_id"] for r in nflverse(f"snap_counts/snap_counts_{y}.csv") if r["game_type"] == "REG")
+    for r in nflverse("draft_picks/draft_picks.csv"):
+        if r["games"] not in ("", "NA", "0"):
+            gsis.add(r["gsis_id"])
+            pfr.add(r["pfr_player_id"])
+    return gsis - {"", "NA"}, pfr - {"", "NA"}
+
+
 def nfl():
-    text = get("https://github.com/nflverse/nflverse-data/releases/download/players/players.csv")
-    for p in csv.DictReader(io.StringIO(text)):
+    gsis, pfr = nfl_appearances()
+    for p in nflverse("players/players.csv"):
         pid = p["gsis_id"] or p["esb_id"] or p["smart_id"]
         y1, y2 = year(p["rookie_season"]), year(p["last_season"])
+        if y1 and y1 >= NFL_CHECKED_FROM and p["gsis_id"] not in gsis and p["pfr_id"] not in pfr:
+            continue
         yield row("NFL", pid, p["display_name"], y1, y2)
         nickname = f'{p["football_name"]} {p["last_name"]}'
         if p["football_name"] and normalize(nickname) != normalize(p["display_name"]):
@@ -114,6 +145,26 @@ def wikidata(id_property, league_name=None):
         yield value("id"), value("name"), y1, y2
 
 
+# NBA.com's never-played list on 2026-12-30, used when the live check doesn't answer.
+NBA_NEVER_PLAYED = {986, 76451, 77266, 201987, 202067, 202364, 1629341, 1641945, 1642379,
+                    1642850, 1643519, 1643539, 1643563, 1643573, 1643593}
+
+
+def never_played_nba():
+    season = date.today().year - (0 if date.today().month >= 10 else 1)
+    url = ("https://stats.nba.com/stats/commonallplayers?LeagueID=00&IsOnlyCurrentSeason=0"
+           f"&Season={season}-{(season + 1) % 100:02d}")
+    headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nba.com/", "Origin": "https://www.nba.com"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as reply:
+            result = json.load(reply)["resultSets"][0]
+        pid, flag = (result["headers"].index(h) for h in ("PERSON_ID", "GAMES_PLAYED_FLAG"))
+        return {r[pid] for r in result["rowSet"] if r[flag] == "N"}
+    except Exception as error:
+        print(f"NBA never-played check unavailable, using the saved list: {error}", file=sys.stderr)
+        return NBA_NEVER_PLAYED
+
+
 def nba():
     from nba_api.stats.static import players
     try:
@@ -122,21 +173,64 @@ def nba():
         print(f"NBA seasons unavailable: {error}", file=sys.stderr)
         incomplete.append("NBA seasons")
         years = {}
+    never = never_played_nba()
     for p in players.get_players():
+        if p["id"] in never:
+            continue
         y1, y2 = years.get(str(p["id"]), (None, None))
         if p["is_active"]:
             y2 = date.today().year
         yield row("NBA", p["id"], p["full_name"], y1, y2)
 
 
+def nhl_records(path):
+    """Every row of an NHL.com records table. The server sends at most 1,000 at a time."""
+    start, total = 0, 1
+    while start < total:
+        url = f"https://records.nhl.com/site/api/{path}&sort=id&start={start}&limit=1000"
+        reply = json.loads(get(url))
+        total = reply["total"]
+        if not reply["data"]:
+            raise RuntimeError(f"NHL records stopped at {start} of {total}")
+        start += len(reply["data"])
+        yield from reply["data"]
+
+
 def nhl():
-    for pid, name, y1, y2 in wikidata("P3522", "National Hockey League"):
-        yield row("NHL", pid, name or "", y1, y2)
+    careers = {}
+    for path in ("skater-career-scoring-regular-season?", "goalie-career-stats?cayenneExp=gameTypeId%3D2"):
+        for p in nhl_records(path):
+            if not p["gamesPlayed"]:
+                continue
+            first, last = year(p["firstSeasonForGameType"]), year(str(p["lastSeasonForGameType"])[4:])
+            old = careers.get(p["playerId"])
+            if old:
+                first, last = min(first, old[1]), max(last, old[2])
+            careers[p["playerId"]] = (f'{p["firstName"]} {p["lastName"]}', first, last)
+    for pid, (name, y1, y2) in careers.items():
+        yield row("NHL", pid, name, y1, y2)
 
 
 def pga():
     for pid, name, _, _ in wikidata("P2811"):
         yield row("PGA", pid, name or "")
+
+
+# Fewer names than this means a source broke, so nothing is removed for that league.
+FEWEST = {"NFL": 15000, "MLB": 18000, "NBA": 4500, "NHL": 7000}
+
+
+def removals(league, pids):
+    """Delete this league's saved names that are no longer listed, without a temporary table."""
+    pids = sorted(set(pids))
+    for i in range(0, len(pids), 500):
+        chunk = pids[i:i + 500]
+        where = [f"league={quote(league)}", f"pid NOT IN ({','.join(map(quote, chunk))})"]
+        if i:
+            where.append(f"pid >= {quote(chunk[0])}")
+        if i + 500 < len(pids):
+            where.append(f"pid < {quote(pids[i + 500])}")
+        yield "DELETE FROM players WHERE " + " AND ".join(where) + ";\n"
 
 
 def quote(v):
@@ -149,7 +243,7 @@ def quote(v):
 
 def main():
     wanted = sys.argv[1:] or ["nfl", "mlb", "nba", "nhl", "pga"]
-    rows, failed = {}, []
+    rows, failed, checked = {}, [], {}
     for league in wanted:
         try:
             found = [r for r in {"nfl": nfl, "mlb": mlb, "nba": nba, "nhl": nhl, "pga": pga}[league]() if r]
@@ -157,6 +251,12 @@ def main():
                 raise RuntimeError("no players returned")
             for r in found:
                 rows[r[:4]] = r
+            if league == "pga":
+                pass  # golf is not filtered yet, so nothing is removed
+            elif len(found) >= FEWEST[league.upper()]:
+                checked[league.upper()] = [r[3] for r in found]
+            else:
+                incomplete.append(f"{league.upper()} (too few to remove any)")
             print(f"{league.upper()}: {len(found)} names", file=sys.stderr)
         except Exception as error:
             failed.append(league.upper())
@@ -166,6 +266,8 @@ def main():
         for i in range(0, len(values), 200):
             out.write("INSERT INTO players (fi,li,league,pid,first,last,display,next,y1,y2) VALUES\n")
             out.write(",\n".join("(" + ",".join(map(quote, r)) + ")" for r in values[i:i + 200]) + UPSERT + ";\n")
+        for league, pids in checked.items():
+            out.writelines(removals(league, pids))
     print(f"players.sql: {len(values)} rows", file=sys.stderr)
     if failed or incomplete:
         print("Missing leagues: " + ", ".join(failed + incomplete), file=sys.stderr)
