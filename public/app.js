@@ -21,6 +21,10 @@ let message = '';
 let draft = '';
 let pick = null; // the extra steps for a name that isn't spelled right
 let busy = false;
+// "Who would you pick?"
+let peekDraft = '';
+let peekPick = null;
+let peekMessage = '';
 let skew = 0; // server clock minus phone clock
 
 const invite = location.hash.match(/^#join=([A-Za-z0-9]+)$/);
@@ -405,9 +409,47 @@ async function send(extra = {}) {
   render();
 }
 
-const back = (label) => h('button', { type: 'button', class: 'danger', disabled: busy, onclick: () => { pick = null; render(); } }, label);
+// Same steps as laying a brick, but nothing is laid.
+async function check(extra = {}) {
+  if (busy) return;
+  const name = peekDraft;
+  busy = true; peekMessage = ''; render();
+  try {
+    const data = await call('/api/peek', { name, ...extra });
+    if (data.step) peekPick = { ...data, league: extra.league, turn: turnKey() };
+    else { accept(data); peekPick = null; peekDraft = ''; }
+  } catch (error) {
+    peekMessage = error.message; peekPick = null;
+    try { accept(await call('/api/state')); } catch { /* keep what we have */ }
+  }
+  busy = false;
+  render();
+}
 
-function pickSteps() {
+const round = (v) => short(v).replace(/\.0+(?=[KM])/, '');
+function peekCard() {
+  if (game.turn === game.me || game.tally) return null;
+  if (peekPick && peekPick.turn !== turnKey()) peekPick = null;
+  const left = game.peekLimit - game.peeks.length;
+  const input = h('input', { type: 'text', id: 'guess', placeholder: 'First and last name', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'send', oninput: (e) => { peekDraft = e.target.value; } });
+  input.value = peekDraft;
+  return h('div', { class: 'card' },
+    h('b', {}, 'Who would you pick?'),
+    h('p', { class: 'note left' }, left > 0 ? 'One check this turn. Only you see it.' : 'You used your check this turn. Only you see it.'),
+    game.peeks.map((p) => h('div', { class: 'peek' }, h('span', {}, p.name), h('b', {}, `${round(p.lo)} – ${round(p.hi)}`, h('small', {}, 'views a month')))),
+    peekPick ? pickSteps(peekPick, peekDraft, check, () => { peekPick = null; render(); }, 'Yes, check it')
+      : left > 0 && h('form', { class: 'card', style: 'padding:0', onsubmit: (e) => {
+        e.preventDefault();
+        input.blur();
+        check();
+      } },
+        h('label', {}, 'Player name', input),
+        h('button', { class: 'primary', disabled: busy }, busy ? 'Checking…' : 'Check name')),
+    peekMessage && h('p', { class: 'error', role: 'alert' }, peekMessage));
+}
+
+function pickSteps(pick, draft, send, cancel, yes) {
+  const back = (label) => h('button', { type: 'button', class: 'danger', disabled: busy, onclick: cancel }, label);
   if (pick.step === 'league') return [
     h('p', { class: 'note left' }, 'You typed ', h('b', {}, draft)),
     h('b', {}, 'Which league did this player play in?'),
@@ -417,7 +459,7 @@ function pickSteps() {
   return [
     h('p', { class: 'note left' }, pick.league),
     h('b', { class: 'ask' }, 'Do you mean', h('span', {}, `${pick.preview}?`)),
-    h('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => send({ league: pick.league, confirm: true }) }, busy ? 'Checking…' : 'Yes, lay it'),
+    h('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => send({ league: pick.league, confirm: true }) }, busy ? 'Checking…' : yes),
     back('No, try again'),
   ];
 }
@@ -435,7 +477,7 @@ function turnCard() {
         h('b', {}, game.tally ? 'Adding up the round' : `${mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${Math.min(turnsBy(game.turn) + 1, game.roundTurns)} of ${game.roundTurns}`),
         h('div', { class: 'clock' }, timeLeft()),
         h('p', { class: 'note left' }, need ? `First name starts with ${need}` : 'Any player to start the wall'))),
-    pick && pickSteps(),
+    pick && pickSteps(pick, draft, send, () => { pick = null; render(); }, 'Yes, lay it'),
     mine && !pick && h('form', { class: 'card', style: 'padding:0', onsubmit: (e) => {
       e.preventDefault();
       input.blur();
@@ -505,6 +547,7 @@ function gameScreen() {
       h('p', { class: 'note left' }, `Round ${game.round} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
       h('div', { class: 'wall', id: 'bricks' }, game.wall.map((b) => brickView(b, game.round)))),
     turnCard(),
+    peekCard(),
   ];
 }
 
@@ -590,6 +633,10 @@ function helpScreen() {
       'A name that does not match costs you nothing. Try again before time runs out.',
       `Counting this round: ${rulesLine()}.`,
       'No hints or suggestions.'),
+    section('Who would you pick?',
+      'While you wait, check one name each turn.',
+      'You get a rough range of monthly page views, not the exact count or the points.',
+      'Only you see your check. Nothing is laid on the wall.'),
     section('Points',
       'Lesser-known players score more: Star 1, Solid 2, Rare 3, Deep cut 5, Gold Brick 8.',
       'Based on monthly Wikipedia page views over the past year.',

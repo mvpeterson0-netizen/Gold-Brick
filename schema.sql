@@ -11,3 +11,6 @@ CREATE TABLE IF NOT EXISTS players (
   PRIMARY KEY (fi, li, league, pid)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS golf_active (name TEXT PRIMARY KEY, last_played TEXT NOT NULL);
+-- "Who would you pick?" checks. Private to the player who made them.
+CREATE TABLE IF NOT EXISTS peeks (turn TEXT NOT NULL, player_id INTEGER NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER NOT NULL, PRIMARY KEY (turn, player_id, key));
+CREATE INDEX IF NOT EXISTS peeks_key ON peeks (key);

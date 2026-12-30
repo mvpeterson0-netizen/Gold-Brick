@@ -110,3 +110,6 @@ table.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabu
 .scoreboard .panel { gap: 0; border: 1px solid var(--gold); border-radius: 12px; background: rgba(23, 19, 13, .93); box-shadow: 0 6px 18px rgba(0, 0, 0, .55); }
 .scoreboard .panel button { border: 0; background: transparent; box-shadow: none; }
 .scoreboard .panel button.expand { color: var(--gold); border-top: 1px solid var(--line); border-radius: 0; }
+.peek { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.peek b { color: var(--gold); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.peek small { display: block; font-size: 11px; font-weight: 600; color: var(--soft); }

@@ -3,6 +3,7 @@ import { splitName, findPlayer, lastInitials, spelledRight, preview } from './na
 import { lookupViews, lookupAbout, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
 import { inPool, POOLS, TURN_CHOICES } from './pool.js';
+import { blur, turnId, PEEK_LIMIT } from './peek.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const fail = (message, status = 400) => json({ error: message }, status);
@@ -66,6 +67,11 @@ async function notify(env, playerId) {
   }
 }
 
+async function myPeeks(db, game, me) {
+  const { results } = await db.prepare('SELECT name, lo, hi FROM peeks WHERE turn = ? AND player_id = ? ORDER BY rowid').bind(turnId(game), me).all();
+  return results;
+}
+
 // What one signed-in player is allowed to see.
 async function view(env, game, me) {
   const owner = me === 1;
@@ -74,7 +80,7 @@ async function view(env, game, me) {
     const { results } = await env.DB.prepare('SELECT player_id, code FROM seats ORDER BY player_id').all();
     invites = results.map((r) => ({ id: r.player_id, code: r.code }));
   }
-  return { ...game, roundTurns: turnsFor(game), golfReady: !!(await env.DB.prepare('SELECT 1 FROM golf_active LIMIT 1').first()), me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
+  return { ...game, peeks: await myPeeks(env.DB, game, me), peekLimit: PEEK_LIMIT, roundTurns: turnsFor(game), golfReady: !!(await env.DB.prepare('SELECT 1 FROM golf_active LIMIT 1').first()), me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
 }
 
 async function score(name, leagues) {
@@ -236,32 +242,27 @@ async function about(env, game, round, at) {
   return json({ views: brick.views ?? null, wiki, offline });
 }
 
-async function guess(env, ctx, me, { name: typedText, league, confirm }) {
-  const typed = splitName(typedText);
-  if (!typed) return fail('Type a first and last name.');
-  const found = await load(env.DB);
-  const { game } = found;
-  if (game.tally) return fail('The round is over. Adding up the points.', 409);
-  if (game.turn !== me) return fail("It's not your turn.", 409);
+// Turn a typed name into one listed player, or the reply that asks for more or says why not.
+async function resolve(env, game, typed, { league, confirm }) {
   const need = letterNeeded(game);
   const initial = need ? need.toLowerCase() : typed.first[0];
   // Checked against what was typed, so a near miss can't turn "Dan" into "Jan".
-  if (typed.first[0] !== initial) return fail(`The first name has to start with ${need}.`);
+  if (typed.first[0] !== initial) return { reply: fail(`The first name has to start with ${need}.`) };
   const listed = await candidates(env.DB, typed, initial, game.leagues);
   const golfers = game.pool && game.pool !== 'all' ? await activeGolfers(env.DB) : new Set();
   const results = listed.filter((r) => inPool(r, game.pool, golfers));
   // Only for a name typed correctly, so it gives nothing away.
   const exact = (rows) => !findPlayer(typed, rows.filter((r) => spelledRight(typed, r))).problem;
-  if (exact(listed) && !exact(results)) return fail(`That player doesn't count. This round is ${game.pool} players only.`);
+  if (exact(listed) && !exact(results)) return { reply: fail(`That player doesn't count. This round is ${game.pool} players only.`) };
   // A correctly spelled name goes straight on. Anything else asks for the league, then a yes.
   // The league question comes even when nothing is close, so seeing it is no hint.
   let answer = findPlayer(typed, results.filter((r) => spelledRight(typed, r)));
   const checking = !!answer.problem;
   if (checking) {
-    if (!league) return json({ step: 'league' });
+    if (!league) return { reply: json({ step: 'league' }) };
     answer = findPlayer(typed, results.filter((r) => r.league === league));
-    if (answer.problem) return fail("Couldn't match that. Check it and try again.");
-    if (confirm !== true) return json({ step: 'confirm', preview: preview(answer.match.display) });
+    if (answer.problem) return { reply: fail("Couldn't match that. Check it and try again.") };
+    if (confirm !== true) return { reply: json({ step: 'confirm', preview: preview(answer.match.display) }) };
     // Namesakes in other leagues still count for the listing and the points.
     const { first, last } = answer.match;
     const all = findPlayer({ first, last }, results.filter((r) => r.first === first && r.last === last));
@@ -270,6 +271,49 @@ async function guess(env, ctx, me, { name: typedText, league, confirm }) {
   }
   const hit = answer.match;
   const key = `${hit.first} ${hit.last}`;
+  return { need, answer, hit, key };
+}
+
+// A player waiting for their turn asks how obscure a name would be.
+async function peek(env, me, { name: typedText, league, confirm }) {
+  const typed = splitName(typedText);
+  if (!typed) return fail('Type a first and last name.');
+  const { game } = await load(env.DB);
+  if (game.tally) return fail('The round is over. Adding up the points.', 409);
+  if (game.turn === me) return fail("It's your turn. Lay a brick instead.", 409);
+  const picked = await resolve(env, game, typed, { league, confirm });
+  if (picked.reply) return picked.reply;
+  const { answer, hit, key } = picked;
+  if (game.wall.some((b) => b.key === key)) return fail(`${hit.display} is already on the wall.`, 409);
+  if (game.repeats === false && (await usedEarlier(env.DB, key))) return fail(`${hit.display} was used in an earlier round.`, 409);
+  const mine = await myPeeks(env.DB, game, me);
+  // Asking about the same name again costs nothing.
+  if (!mine.some((p) => p.name === hit.display)) {
+    if (mine.length >= PEEK_LIMIT) return fail("You've used your check for this turn.", 409);
+    // The first range given for a name is kept for good, so asking again can't narrow it.
+    let range = await env.DB.prepare('SELECT lo, hi FROM peeks WHERE key = ? LIMIT 1').bind(key).first();
+    if (!range) {
+      const rated = await score(hit.display, [hit.league, ...answer.others.map((o) => o.league)]);
+      if (rated.views === undefined) return fail("Couldn't look that name up right now. Try again in a minute.", 503);
+      const [a, b] = crypto.getRandomValues(new Uint32Array(2));
+      range = blur(rated.views, a / 2 ** 32, b / 2 ** 32);
+    }
+    await env.DB.prepare('INSERT OR IGNORE INTO peeks (turn, player_id, key, name, lo, hi) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(turnId(game), me, key, hit.display, range.lo, range.hi).run();
+  }
+  return json(await view(env, game, me));
+}
+
+async function guess(env, ctx, me, { name: typedText, league, confirm }) {
+  const typed = splitName(typedText);
+  if (!typed) return fail('Type a first and last name.');
+  const found = await load(env.DB);
+  const { game } = found;
+  if (game.tally) return fail('The round is over. Adding up the points.', 409);
+  if (game.turn !== me) return fail("It's not your turn.", 409);
+  const picked = await resolve(env, game, typed, { league, confirm });
+  if (picked.reply) return picked.reply;
+  const { need, answer, hit, key } = picked;
   const onWall = game.wall.some((b) => b.key === key);
   if (game.repeats === false && (await usedEarlier(env.DB, key))) return fail(`${hit.display} was used in an earlier round.`, 409);
   const rated = onWall ? {} : await score(hit.display, [hit.league, ...answer.others.map((o) => o.league)]);
@@ -332,6 +376,7 @@ async function api(request, env, ctx, path) {
   }
   if (request.method !== 'POST') return fail('Not found', 404);
   if (path === '/api/guess') return guess(env, ctx, me, body);
+  if (path === '/api/peek') return peek(env, me, body);
   if (path === '/api/rename') return me === 1 ? rename(env, ctx, body) : fail('Only the game owner can change a name.', 403);
 
   let change;
