@@ -61,7 +61,7 @@ async function refresh() {
     if (alertsFor !== code) syncAlerts();
     // Don't redraw over someone who is typing or ticking boxes.
     if (screen === 'board' && allTime) loadPast();
-    else if (screen !== 'next' && screen !== 'past' && document.activeElement?.id !== 'guess') render();
+    else if (screen !== 'next' && screen !== 'past' && screen !== 'vote' && document.activeElement?.id !== 'guess') render();
     else updateClock();
   } catch (error) {
     if (error.status === 401 || error.status === 404) { code = null; store.set(null); game = null; message = error.message; return start(); }
@@ -223,6 +223,7 @@ function closeSummary(to) {
   try { localStorage.setItem(ROUND_KEY, String(seenRound)); } catch { /* private mode */ }
   screen = to;
   if (to === 'past') { openRound = seenRound; openPast(); return; }
+  if (to === 'vote') { openVote(seenRound); return; }
   render(); window.scrollTo(0, 0);
 }
 
@@ -238,9 +239,55 @@ function summaryScreen() {
         h('p', { class: 'note left' }, [`${r.turns} of ${s.turns || game.roundTurns} turns`, r.out && 'out', r.avgViews !== null && `${r.avgViews.toLocaleString()} avg views`].filter(Boolean).join(' · '))),
       h('b', { class: 'score' }, String(r.points)))),
     s.rarest && h('div', { class: 'card' }, h('p', { class: 'note left' }, `Rarest pick: ${s.rarest.name} (${nameOf(s.rarest.by)}) · ${s.rarest.views.toLocaleString()} views`)),
+    game.recent.some((r) => r.round === s.round && r.mine) && h('button', { type: 'button', class: 'primary', onclick: () => closeSummary('vote') }, 'Vote for favorites'),
     h('button', { type: 'button', class: 'primary', onclick: () => closeSummary('game') }, `Start round ${game.round}`),
     h('button', { type: 'button', onclick: () => closeSummary('past') }, 'See the full wall'),
   ];
+}
+
+const roundTitle = (round, honoree) => (honoree ? `Rd${round} - ${honoree} Round` : `Round ${round}`);
+
+// Pick up to three favourites that someone else laid in a finished round.
+let ballot = null; // { round, wall, picks }
+async function openVote(number) {
+  screen = 'vote'; message = ''; ballot = null; render(); window.scrollTo(0, 0);
+  try {
+    const found = (await call('/api/history')).rounds.find((r) => r.round === number);
+    ballot = { round: number, wall: found.wall, picks: [] };
+  } catch (error) { message = error.message; }
+  render();
+}
+
+async function castVote() {
+  if (!ballot.picks.length && !confirm('Skip voting on this round?')) return;
+  if (await act('/api/vote', { round: ballot.round, picks: ballot.picks })) { screen = 'home'; render(); window.scrollTo(0, 0); }
+}
+
+function voteScreen() {
+  const top = header('FAVORITES', go('home', 'Later'));
+  if (!ballot) return [top, h('p', { class: 'note' }, message || 'Loading…')];
+  const toggle = (at) => { ballot.picks = ballot.picks.includes(at) ? ballot.picks.filter((x) => x !== at) : [...ballot.picks, at]; render(); };
+  const n = ballot.picks.length;
+  return [
+    top,
+    h('p', { class: 'note left' }, `Round ${ballot.round}: pick up to 3 favorites that someone else laid. The most votes names the round. You can't change your vote.`),
+    ...ballot.wall.filter((b) => b.by !== game.me).map((b) => {
+      const on = ballot.picks.includes(b.at);
+      return h('button', { type: 'button', class: `favorite${on ? ' on' : ''}`, 'aria-pressed': String(on), disabled: !on && n >= 3, onclick: () => toggle(b.at) },
+        h('span', {}, b.name, h('small', {}, `${b.league} · ${nameOf(b.by)}`)), h('b', {}, on ? '★' : '☆'));
+    }),
+    h('div', { class: 'submit' },
+      message && h('p', { class: 'error', role: 'alert' }, message),
+      h('button', { type: 'button', class: 'primary', disabled: busy, onclick: castVote }, n ? `Submit ${n} ${n === 1 ? 'vote' : 'votes'}` : 'Skip this round')),
+  ];
+}
+
+// What a finished round shows under its title: the vote button, how far voting is, or the counts.
+function voteLine(r) {
+  const v = r.vote;
+  if (v.mine) return h('button', { type: 'button', class: 'primary', onclick: () => openVote(r.round) }, 'Vote for favorites');
+  if (v.closed) return v.results.length ? h('p', { class: 'note left' }, `Favorites: ${v.results.map((x) => `${x.name} ${x.votes}`).join(' · ')}`) : null;
+  return v.voters ? h('p', { class: 'note left' }, `Favorites: ${v.voted} of ${v.voters} voted`) : null;
 }
 
 // A short pop-up the first time this phone sees a newly scored brick.
@@ -366,6 +413,7 @@ function homeScreen() {
   const mine = game.turn === game.me && !game.tally;
   const enter = go('game', 'Enter game');
   enter.className = 'primary';
+  const named = game.recent.find((r) => r.honoree);
   return [
     header('GOLD BRICK', go('help', 'Rules'), go('settings', 'Settings')),
     h('div', { class: 'card' },
@@ -373,6 +421,8 @@ function homeScreen() {
       h('p', { class: 'note left' }, `${game.tally ? 'Adding up the round' : mine ? 'Your turn' : `${nameOf(game.turn)}'s turn`} · ${game.wall.length} ${game.wall.length === 1 ? 'brick' : 'bricks'}`),
       h('div', { class: 'clock' }, timeLeft()),
       enter),
+    ...game.recent.filter((r) => r.mine).map((r) => h('button', { type: 'button', onclick: () => openVote(r.round) }, `★ Vote on round ${r.round} favorites`)),
+    named && h('p', { class: 'note' }, roundTitle(named.round, named.honoree)),
     h('button', { type: 'button', onclick: openPast }, 'Past games'),
     go('records', 'Group results'),
     h('button', { type: 'button', onclick: openNext }, 'Next round'),
@@ -386,8 +436,9 @@ function pastScreen() {
   else if (!past.length) list = [h('p', { class: 'note' }, 'No finished games yet.')];
   else list = past.map((r) => h('details', { class: 'card', open: r.round === openRound, ontoggle: (e) => { if (e.target.open) openRound = r.round; else if (openRound === r.round) openRound = null; } },
     h('summary', {},
-      h('b', {}, `Round ${r.round} · ${r.winner === game.me ? 'You' : game.players[r.winner - 1].name} won`),
-      h('p', { class: 'note left' }, `${new Date(r.endedAt).toLocaleDateString()} · ${r.wall.length} ${r.wall.length === 1 ? 'brick' : 'bricks'}`)),
+      h('b', {}, roundTitle(r.round, r.vote.honoree)),
+      h('p', { class: 'note left' }, `${r.winner === game.me ? 'You' : game.players[r.winner - 1].name} won · ${new Date(r.endedAt).toLocaleDateString()} · ${r.wall.length} ${r.wall.length === 1 ? 'brick' : 'bricks'}`)),
+    voteLine(r),
     h('div', { class: 'wall' }, r.wall.map((b) => brickView(b, r.round)))));
   return [header('PAST GAMES', go('home', 'Home')), ...list];
 }
@@ -650,6 +701,10 @@ function helpScreen() {
       `The round ends when one player is left, or when everyone still in has had ${game.roundTurns} turns.`,
       'At the turn limit, the most points that round wins. A tie goes to the rarest pick.',
       'Then a new wall starts.'),
+    section('Favorites',
+      'After a round, pick up to 3 favorites that someone else laid.',
+      'The most votes renames the round after that player. A tie goes to the rarest pick.',
+      'Voting closes when everyone has voted, or 24 hours after the first vote. The next round does not wait.'),
     h('button', { type: 'button', class: 'primary', onclick: closeHelp }, seenHelp ? 'Back to home' : 'Got it'),
   ];
 }
@@ -669,7 +724,7 @@ function render() {
   if (screen === 'home' && !seenHelp) screen = 'help';
   if ((screen === 'home' || screen === 'game') && game.summary && game.summary.round > seenRound) screen = 'summary';
   else if (screen === 'summary' && !game.summary) screen = 'home';
-  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, next: nextScreen, owner: ownerScreen, help: helpScreen, board: boardScreen, summary: summaryScreen };
+  const screens = { home: homeScreen, past: pastScreen, settings: settingsScreen, game: gameScreen, records: recordsScreen, next: nextScreen, owner: ownerScreen, help: helpScreen, board: boardScreen, summary: summaryScreen, vote: voteScreen };
   app.replaceChildren(...screens[screen]().filter(Boolean));
   if (screen === 'game') { showNewest(); reveal(); }
   else shownWall = null;

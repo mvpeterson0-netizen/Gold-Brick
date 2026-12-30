@@ -26,6 +26,7 @@ Turn alerts only work that way.
 - Lesser-known players score more points (monthly Wikipedia views). Points decide a round that reaches the turn limit.
 - The owner sets the next round's leagues, players (everyone, active, retired), repeats and turns. Active means this season or last; for golf, a PGA Tour event in the past year.
 - Waiting players get "Who would you pick?": one private check a turn, answered with a rough range of monthly page views.
+- After a round, each person picks up to three favorites laid by someone else. The most votes renames the round; a tie goes to the rarest pick. Voting closes when everyone has voted or 24 hours after the first vote.
 - A name can be used once per round. A wrong or unmatched name costs nothing but time.
 - Close spelling counts. The app never suggests names.
 

@@ -4,6 +4,7 @@ import { lookupViews, lookupAbout, rating, SCALE } from './score.js';
 import { newVapidKeys, sendPush } from './push.js';
 import { inPool, POOLS, TURN_CHOICES } from './pool.js';
 import { blur, turnId, PEEK_LIMIT } from './peek.js';
+import { voteStatus, validPicks } from './vote.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const fail = (message, status = 400) => json({ error: message }, status);
@@ -72,6 +73,35 @@ async function myPeeks(db, game, me) {
   return results;
 }
 
+async function votesByRound(db) {
+  const { results } = await db.prepare('SELECT round, player_id, picks, at FROM votes').all();
+  const map = new Map();
+  for (const v of results) map.set(v.round, [...(map.get(v.round) || []), { ...v, picks: JSON.parse(v.picks) }]);
+  return map;
+}
+
+// The last few rounds: what each got named, and which still want this player's vote.
+async function recentRounds(db, game, me) {
+  const { results } = await db.prepare('SELECT round, wall FROM rounds ORDER BY round DESC LIMIT 3').all();
+  const votes = results.length ? await votesByRound(db) : new Map();
+  const ids = game.players.map((p) => p.id);
+  return results.map((r) => ({ round: r.round, ...voteStatus(JSON.parse(r.wall), ids, votes.get(r.round) || [], me, Date.now()) }));
+}
+
+// One ballot each for a finished round. An empty list is a pass.
+export async function vote(env, game, me, { round, picks }) {
+  const row = await env.DB.prepare('SELECT wall FROM rounds WHERE round = ?').bind(round).first();
+  if (!row) return fail("That round isn't finished.", 404);
+  const wall = JSON.parse(row.wall);
+  const status = voteStatus(wall, game.players.map((p) => p.id), (await votesByRound(env.DB)).get(round) || [], me, Date.now());
+  if (status.closed) return fail('Voting on that round is closed.', 409);
+  if (!status.mine) return fail("You've already voted on that round.", 409);
+  if (!validPicks(wall, me, picks)) return fail("Pick up to three names that someone else laid.");
+  await env.DB.prepare('INSERT OR IGNORE INTO votes (round, player_id, picks, at) VALUES (?, ?, ?, ?)')
+    .bind(round, me, JSON.stringify(picks), Date.now()).run();
+  return json(await view(env, game, me));
+}
+
 // What one signed-in player is allowed to see.
 async function view(env, game, me) {
   const owner = me === 1;
@@ -80,7 +110,7 @@ async function view(env, game, me) {
     const { results } = await env.DB.prepare('SELECT player_id, code FROM seats ORDER BY player_id').all();
     invites = results.map((r) => ({ id: r.player_id, code: r.code }));
   }
-  return { ...game, peeks: await myPeeks(env.DB, game, me), peekLimit: PEEK_LIMIT, roundTurns: turnsFor(game), golfReady: !!(await env.DB.prepare('SELECT 1 FROM golf_active LIMIT 1').first()), me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
+  return { ...game, recent: await recentRounds(env.DB, game, me), peeks: await myPeeks(env.DB, game, me), peekLimit: PEEK_LIMIT, roundTurns: turnsFor(game), golfReady: !!(await env.DB.prepare('SELECT 1 FROM golf_active LIMIT 1').first()), me, owner, letter: letterNeeded(game), invites, now: Date.now(), pushKey: (await vapid(env.DB)).publicKey };
 }
 
 async function score(name, leagues) {
@@ -369,7 +399,10 @@ async function api(request, env, ctx, path) {
   }
   if (path === '/api/history') {
     const { results } = await env.DB.prepare('SELECT round, ended_at, winner, wall FROM rounds ORDER BY round DESC LIMIT 100').all();
+    const votes = await votesByRound(env.DB);
+    const ids = found.game.players.map((p) => p.id);
     return json({ rounds: results.map((r) => ({
+      vote: voteStatus(JSON.parse(r.wall), ids, votes.get(r.round) || [], me, Date.now()),
       round: r.round, endedAt: r.ended_at, winner: r.winner,
       wall: JSON.parse(r.wall).map(({ name, next, league, y1, y2, by, at, edited, tier, points, views }) => ({ name, next, league, y1, y2, by, at, edited, tier, points, views })),
     })) });
@@ -377,6 +410,7 @@ async function api(request, env, ctx, path) {
   if (request.method !== 'POST') return fail('Not found', 404);
   if (path === '/api/guess') return guess(env, ctx, me, body);
   if (path === '/api/peek') return peek(env, me, body);
+  if (path === '/api/vote') return vote(env, (await load(env.DB)).game, me, body);
   if (path === '/api/rename') return me === 1 ? rename(env, ctx, body) : fail('Only the game owner can change a name.', 403);
 
   let change;
