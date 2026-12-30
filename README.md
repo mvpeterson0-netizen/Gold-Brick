@@ -45,7 +45,7 @@ Except in golf, players need a regular season appearance. NFL careers that began
 
 Seasons are first and last year, so gaps such as retirements don't show. Golfers show no years.
 Check each source's terms before using this for more than a private game.
-The player list loads on the first deploy and reloads when `scripts/build_players.py` changes.
+The player list loads on the first deploy and reloads when `scripts/build_players.py` or `data/refresh.txt` changes. A GitHub Action changes the latter every Tuesday; it can also be run by hand from the Actions tab.
 
 ## Working on it
 

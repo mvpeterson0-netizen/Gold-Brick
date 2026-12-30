@@ -9,7 +9,7 @@ NBA  names from nba_api, years from Wikidata, minus NBA.com's never-played flag
 NHL  NHL.com career regular season records
 PGA  Wikidata (not yet limited to golfers who have played)
 """
-import csv, io, json, re, sys, time, unicodedata, urllib.parse, urllib.request
+import csv, io, json, re, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import date
 
 AGENT = {"User-Agent": "gold-brick-game/1.0 (private friends game)"}
@@ -88,12 +88,17 @@ def nflverse(path):
 def nfl_appearances():
     """gsis and PFR ids with a regular season appearance in stats, snap counts or draft records."""
     gsis, pfr = set(), set()
-    # The newest season's files don't exist until its games do.
-    season = date.today().year - (0 if date.today().month >= 10 else 1)
+    today = date.today()
+    # A season starts in September. Its files may not be there for the first days.
+    season = today.year - (0 if today.month >= 9 else 1)
     for y in range(NFL_CHECKED_FROM, season + 1):
-        gsis.update(r["player_id"] for r in nflverse(f"stats_player/stats_player_reg_{y}.csv"))
-        if y >= 2012:
-            pfr.update(r["pfr_player_id"] for r in nflverse(f"snap_counts/snap_counts_{y}.csv") if r["game_type"] == "REG")
+        try:
+            gsis.update(r["player_id"] for r in nflverse(f"stats_player/stats_player_reg_{y}.csv"))
+            if y >= 2012:
+                pfr.update(r["pfr_player_id"] for r in nflverse(f"snap_counts/snap_counts_{y}.csv") if r["game_type"] == "REG")
+        except urllib.error.HTTPError as error:
+            if not (error.code == 404 and y == today.year and today.month == 9):
+                raise
     for r in nflverse("draft_picks/draft_picks.csv"):
         if r["games"] not in ("", "NA", "0"):
             gsis.add(r["gsis_id"])

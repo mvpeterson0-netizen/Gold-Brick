@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cloudflare's deploy command: database, app, then the player list when it is missing or the loader changed.
+# Cloudflare's deploy command: database, app, then the player list when it is missing, the loader changed or a refresh is due.
 set -euo pipefail
 ./scripts/connect-database.sh
 npx wrangler d1 execute gold-brick --remote --file schema.sql --yes
@@ -12,7 +12,7 @@ else
   echo "Golf activity list not refreshed."
 fi
 
-version=$(sha256sum scripts/build_players.py | cut -c1-16)
+version=$(cat scripts/build_players.py data/refresh.txt | sha256sum | cut -c1-16)
 loaded=$(npx wrangler d1 execute gold-brick --remote --json --command "SELECT value FROM settings WHERE key = 'players'" |
   node -e 'console.log(JSON.parse(require("fs").readFileSync(0))[0].results[0]?.value || "")')
 if [ "$loaded" = "$version" ]; then echo "Player list is up to date."; exit 0; fi
