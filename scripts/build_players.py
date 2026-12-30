@@ -225,17 +225,27 @@ def pga():
 FEWEST = {"NFL": 15000, "MLB": 18000, "NBA": 4500, "NHL": 7000}
 
 
-def removals(league, pids):
-    """Delete this league's saved names that are no longer listed, without a temporary table."""
-    pids = sorted(set(pids))
-    for i in range(0, len(pids), 500):
-        chunk = pids[i:i + 500]
-        where = [f"league={quote(league)}", f"pid NOT IN ({','.join(map(quote, chunk))})"]
-        if i:
-            where.append(f"pid >= {quote(chunk[0])}")
-        if i + 500 < len(pids):
-            where.append(f"pid < {quote(pids[i + 500])}")
-        yield "DELETE FROM players WHERE " + " AND ".join(where) + ";\n"
+def removals(league, pids, saved):
+    """Delete this league's saved names that are no longer listed, one row at a time by primary key.
+
+    A DELETE that filters on league and pid alone reads the whole table every time.
+    """
+    listed = set(pids)
+    for r in saved:
+        if r["league"] == league and r["pid"] not in listed:
+            where = " AND ".join(f"{k}={quote(r[k])}" for k in ("fi", "li", "league", "pid"))
+            yield f"DELETE FROM players WHERE {where};\n"
+
+
+def saved_players():
+    """The keys already in the database, as deploy.sh saved them. Without the file, nothing is removed."""
+    try:
+        with open("saved.json") as f:
+            return json.load(f)[0]["results"]
+    except (OSError, ValueError, LookupError) as error:
+        print(f"Saved list unavailable, so nothing is removed: {error}", file=sys.stderr)
+        incomplete.append("removals")
+        return []
 
 
 def quote(v):
@@ -267,12 +277,13 @@ def main():
             failed.append(league.upper())
             print(f"{league.upper()} FAILED: {error}", file=sys.stderr)
     values = list(rows.values())
+    saved = saved_players() if checked else []
     with open("players.sql", "w") as out:
         for i in range(0, len(values), 200):
             out.write("INSERT INTO players (fi,li,league,pid,first,last,display,next,y1,y2) VALUES\n")
             out.write(",\n".join("(" + ",".join(map(quote, r)) + ")" for r in values[i:i + 200]) + UPSERT + ";\n")
         for league, pids in checked.items():
-            out.writelines(removals(league, pids))
+            out.writelines(removals(league, pids, saved))
     print(f"players.sql: {len(values)} rows", file=sys.stderr)
     if failed or incomplete:
         print("Missing leagues: " + ", ".join(failed + incomplete), file=sys.stderr)

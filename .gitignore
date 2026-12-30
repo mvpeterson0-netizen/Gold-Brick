@@ -4,3 +4,4 @@ players.sql
 __pycache__/
 players.log
 golf.sql
+saved.json

@@ -736,5 +736,5 @@ document.addEventListener('visibilitychange', () => {
   shownWall = null; // coming back to the app counts as opening it again
   refresh();
 });
-setInterval(() => { if (!document.hidden && code && game && !busy) refresh(); }, 15000);
+setInterval(() => { if (!document.hidden && code && !busy) refresh(); }, 15000);
 refresh();

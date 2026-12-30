@@ -18,6 +18,8 @@ loaded=$(npx wrangler d1 execute gold-brick --remote --json --command "SELECT va
 if [ "$loaded" = "$version" ]; then echo "Player list is up to date."; exit 0; fi
 
 python3 -m pip install --quiet nba_api
+# One read of the whole table, so that names no longer listed can be deleted cheaply.
+npx wrangler d1 execute gold-brick --remote --json --command "SELECT fi, li, league, pid FROM players" > saved.json
 python3 scripts/build_players.py 2>&1 | tee players.log
 npx wrangler d1 execute gold-brick --remote --file players.sql --yes
 if grep -q "Missing leagues" players.log; then
